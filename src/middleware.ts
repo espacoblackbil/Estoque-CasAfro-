@@ -12,5 +12,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!login|setup|_next|icon.png|logo-casafro|favicon.ico).*)"],
+  matcher: ["/((?!login|setup|recuperar|_next|icon.png|logo-casafro|favicon.ico).*)"],
 };

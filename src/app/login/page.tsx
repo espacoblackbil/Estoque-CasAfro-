@@ -42,6 +42,15 @@ export default async function Login({ searchParams }: { searchParams: BuscaParam
           <div className="campo"><label htmlFor="senha">Senha</label><input id="senha" name="senha" type="password" autoComplete="current-password" required /></div>
           <button className="btn primario bloco" type="submit">Entrar</button>
         </form>
+        <details style={{ marginTop: 14 }}>
+          <summary>Esqueci meu usuário ou senha</summary>
+          <p className="suave" style={{ fontSize: "0.88rem" }}>
+            <strong>Colaboradores e administradores:</strong> peçam ao administrador principal para redefinir a senha em Mais → Usuários.
+          </p>
+          <p className="suave" style={{ fontSize: "0.88rem", marginBottom: 0 }}>
+            <strong>Administrador principal:</strong> <a href="/recuperar">recuperar acesso com o token de configuração</a>.
+          </p>
+        </details>
       </div>
     </main>
   );

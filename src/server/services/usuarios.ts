@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -187,4 +187,49 @@ export async function alterarPropriaSenha(db: DB, ator: Ator, atual: string, nov
   const [u] = await db.select({ login: usuarios.login }).from(usuarios).where(eq(usuarios.id, ator.id));
   if (!u || !(await verificarCredenciais(db, u.login, atual))) throw new ErroNegocio("Senha atual incorreta.");
   await editarUsuario(db, ator, ator.id, { novaSenha: nova });
+}
+
+const CHAVE_RECUPERACAO = "#recuperacao-principal";
+
+/**
+ * Recuperação de acesso do administrador principal (que ninguém mais pode redefinir).
+ * Exige o token de configuração do servidor (SETUP_TOKEN), definido por quem controla a hospedagem.
+ * Limitada a 5 tentativas erradas a cada 15 minutos. Define a nova senha, encerra as sessões abertas,
+ * registra na auditoria e devolve o login (para quem também o esqueceu).
+ */
+export async function recuperarAcessoPrincipal(
+  db: DB,
+  args: { tokenInformado: string; tokenEsperado: string | undefined; novaSenha: string; agora?: Date },
+) {
+  const agora = args.agora ?? new Date();
+  const esperado = args.tokenEsperado ?? "";
+  if (!esperado) throw new ErroNegocio("Recuperação indisponível: o SETUP_TOKEN não está configurado no servidor.");
+  const desde = new Date(agora.getTime() - JANELA_BLOQUEIO_MS);
+  const [r] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tentativasLogin)
+    .where(and(eq(tentativasLogin.login, CHAVE_RECUPERACAO), gt(tentativasLogin.criadoEm, desde)));
+  if (r.n >= LIMITE_TENTATIVAS) throw new ErroNegocio("Muitas tentativas incorretas. Aguarde 15 minutos.");
+  const a = Buffer.from(args.tokenInformado);
+  const b = Buffer.from(esperado);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    await db.insert(tentativasLogin).values({ login: CHAVE_RECUPERACAO, criadoEm: agora });
+    throw new ErroNegocio("Token de configuração incorreto.");
+  }
+  const senha = z.string().min(6, "Senha com ao menos 6 caracteres").max(200).parse(args.novaSenha);
+  return db.transaction(async (tx) => {
+    const [p] = await tx.select().from(usuarios).where(eq(usuarios.papel, "principal")).limit(1);
+    if (!p) throw new ErroNegocio("Não há administrador principal; use a tela de primeiro acesso.");
+    await tx.update(usuarios).set({ senhaHash: await hashSenha(senha), ativo: true }).where(eq(usuarios.id, p.id));
+    await tx.delete(sessoes).where(eq(sessoes.usuarioId, p.id));
+    await tx.delete(tentativasLogin).where(sql`${tentativasLogin.login} in (${CHAVE_RECUPERACAO}, ${p.login.toLowerCase()})`);
+    await auditar(tx, null, {
+      acao: "recuperar_acesso_principal",
+      entidade: "usuario",
+      entidadeId: p.id,
+      depois: { senhaAlterada: true, sessoesEncerradas: true },
+      justificativa: "Recuperação de acesso com o token de configuração",
+    });
+    return { login: p.login, nome: p.nome };
+  });
 }

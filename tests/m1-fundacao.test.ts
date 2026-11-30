@@ -128,3 +128,29 @@ describe("M1 · proteção contra tentativas repetidas", () => {
     expect((await entrar(c.db, "carla", "senha123", depois)).ator.id).toBe(c.colab.id);
   });
 });
+
+describe("M1 · recuperação de acesso do administrador principal", () => {
+  it("com o token certo redefine a senha, informa o login, encerra sessões e registra na auditoria", async () => {
+    const c = await novoCenario();
+    const { recuperarAcessoPrincipal } = await import("@/server/services/usuarios");
+    const TOKEN = "token-de-configuracao-bem-longo-123";
+    const antiga = await entrar(c.db, "principal", "senha123");
+    await expect(recuperarAcessoPrincipal(c.db, { tokenInformado: "x", tokenEsperado: undefined, novaSenha: "novasenha" })).rejects.toThrow("não está configurado");
+    await expect(recuperarAcessoPrincipal(c.db, { tokenInformado: "errado", tokenEsperado: TOKEN, novaSenha: "novasenha" })).rejects.toThrow("incorreto");
+    const r = await recuperarAcessoPrincipal(c.db, { tokenInformado: TOKEN, tokenEsperado: TOKEN, novaSenha: "novasenha" });
+    expect(r).toEqual({ login: "principal", nome: "Dona Principal" });
+    expect(await atorDaSessao(c.db, antiga.token)).toBeNull();
+    await expect(entrar(c.db, "principal", "senha123")).rejects.toThrow("incorretos");
+    expect((await entrar(c.db, "principal", "novasenha")).ator.papel).toBe("principal");
+    const [log] = await listarAuditoria(c.db, c.principal, { texto: "recuperar_acesso" });
+    expect(log).toMatchObject({ acao: "recuperar_acesso_principal", entidadeId: String(c.principal.id) });
+  });
+
+  it("bloqueia após 5 tokens errados", async () => {
+    const c = await novoCenario();
+    const { recuperarAcessoPrincipal } = await import("@/server/services/usuarios");
+    const t0 = new Date();
+    for (let i = 0; i < 5; i++) await expect(recuperarAcessoPrincipal(c.db, { tokenInformado: "errado", tokenEsperado: "certo-123456", novaSenha: "novasenha", agora: t0 })).rejects.toThrow("incorreto");
+    await expect(recuperarAcessoPrincipal(c.db, { tokenInformado: "certo-123456", tokenEsperado: "certo-123456", novaSenha: "novasenha", agora: t0 })).rejects.toThrow("Muitas tentativas");
+  });
+});
