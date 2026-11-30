@@ -39,7 +39,8 @@ export default async function Produtos({ searchParams }: { searchParams: BuscaPa
   }
 
   const todos = await listarProdutosAdmin(db, ator, { busca, incluirInativos: true });
-  const lista = inativos ? todos : todos.filter((p) => p.ativo);
+  // ao pesquisar, mostra também os inativos (marcados), para nenhum produto "sumir" da busca
+  const lista = inativos || busca ? todos : todos.filter((p) => p.ativo);
   const ocultos = todos.length - lista.length;
   return (
     <>

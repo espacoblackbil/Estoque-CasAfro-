@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getDb } from "@/server/db";
 import { exigirSessaoAdmin } from "@/server/sessao";
 import { listarAuditoria } from "@/server/services/auditoria";
@@ -15,11 +16,12 @@ function resumo(v: unknown) {
 export default async function Auditoria({ searchParams }: { searchParams: BuscaParams }) {
   const ator = await exigirSessaoAdmin();
   const { s } = await lerParams(searchParams);
-  const linhas = await listarAuditoria(await getDb(), ator, { entidade: s("entidade") || undefined, de: s("de") || undefined, ate: s("ate") || undefined, limite: 300 });
+  const linhas = await listarAuditoria(await getDb(), ator, { entidade: s("entidade") || undefined, de: s("de") || undefined, ate: s("ate") || undefined, texto: s("texto") || undefined, limite: 300 });
   return (
     <>
       <div className="cabecalho-pagina"><div><h1>Auditoria</h1><p className="suave">Registro permanente: o banco de dados impede alteração ou exclusão destas linhas.</p></div></div>
       <form method="get" className="cartao linha-campos">
+        <div className="campo"><label>Buscar (ex.: nome do produto)</label><input name="texto" defaultValue={s("texto")} placeholder="baby hair" /></div>
         <div className="campo"><label>Entidade</label><select name="entidade" defaultValue={s("entidade") ?? ""}><option value="">Todas</option>{ENTIDADES.map((e) => <option key={e} value={e}>{e.replace(/_/g, " ")}</option>)}</select></div>
         <div className="campo"><label>De</label><input type="date" name="de" defaultValue={s("de")} /></div>
         <div className="campo"><label>Até</label><input type="date" name="ate" defaultValue={s("ate")} /></div>
@@ -30,7 +32,7 @@ export default async function Auditoria({ searchParams }: { searchParams: BuscaP
           {linhas.map((l) => (
             <li key={l.id} style={{ display: "block" }}>
               <div className="acoes" style={{ justifyContent: "space-between" }}>
-                <span><strong>{l.acao.replace(/_/g, " ")}</strong> · {l.entidade} {l.entidadeId && `#${l.entidadeId}`} · {l.usuario ?? "sistema"}</span>
+                <span><strong>{l.acao.replace(/_/g, " ")}</strong> · {l.entidade === "produto" && l.entidadeId ? <Link href={`/produtos/${l.entidadeId}`}>produto #{l.entidadeId} (abrir)</Link> : <>{l.entidade} {l.entidadeId && `#${l.entidadeId}`}</>} · {l.usuario ?? "sistema"}</span>
                 <small>{formatarDataHora(l.criadoEm)}{l.dataEfetiva && ` · data efetiva ${formatarData(l.dataEfetiva)}`}</small>
               </div>
               {l.justificativa && <div><small>Justificativa: {l.justificativa}</small></div>}

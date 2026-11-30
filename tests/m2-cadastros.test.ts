@@ -99,3 +99,20 @@ describe("M2 · troca de modalidade (correção de cadastro)", () => {
     await editarProduto(c.db, c.admin, p.id, { nome: "Óleo de Alecrim", modalidade: "consignado", fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3800 }, "Passou a ser consignado");
   });
 });
+
+describe("M2 · rastrear um produto que 'sumiu'", () => {
+  it("a auditoria encontra pelo nome antigo o cadastro, a renomeação e a desativação", async () => {
+    const c = await novoCenario();
+    const p = await criarProduto(c.db, c.admin, { nome: "Gel de baby hair", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 });
+    await editarProduto(c.db, c.admin, p.id, { nome: "Gel modelador forte", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 });
+    await editarProduto(c.db, c.admin, p.id, { nome: "Gel modelador forte", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500, ativo: false });
+    const achados = await listarAuditoria(c.db, c.admin, { texto: "BABY HAIR" });
+    expect(achados.map((a) => a.acao).sort()).toEqual(["criar_produto", "editar_produto"]);
+    const ren = achados.find((a) => a.acao === "editar_produto")!;
+    expect(ren.antes).toMatchObject({ nome: "Gel de baby hair" });
+    expect(ren.depois).toMatchObject({ nome: "Gel modelador forte" });
+    expect(ren.usuario).toBe("Ana Admin");
+    const desativacao = (await listarAuditoria(c.db, c.admin, { texto: "modelador forte" })).find((a) => (a.depois as { ativo: boolean }).ativo === false);
+    expect(desativacao).toBeTruthy();
+  });
+});

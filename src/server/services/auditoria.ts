@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import type { DB } from "../db";
 import { auditoria, usuarios } from "../db/schema";
 import { exigirAdmin, type Ator } from "./permissoes";
@@ -30,13 +30,18 @@ export async function auditar(tx: DB, ator: Ator | null, r: RegistroAuditoria): 
 export async function listarAuditoria(
   db: DB,
   ator: Ator,
-  filtro: { entidade?: string; de?: string; ate?: string; limite?: number } = {},
+  filtro: { entidade?: string; de?: string; ate?: string; texto?: string; limite?: number } = {},
 ) {
   exigirAdmin(ator);
   const conds: SQL[] = [];
   if (filtro.entidade) conds.push(eq(auditoria.entidade, filtro.entidade));
   if (filtro.de) conds.push(gte(auditoria.criadoEm, new Date(filtro.de + "T00:00:00-03:00")));
   if (filtro.ate) conds.push(lte(auditoria.criadoEm, new Date(filtro.ate + "T23:59:59.999-03:00")));
+  if (filtro.texto?.trim()) {
+    // procura no antes/depois/justificativa (ex.: o nome de um produto), ignorando maiúsculas
+    const t = `%${filtro.texto.trim()}%`;
+    conds.push(sql`(${auditoria.antes}::text ilike ${t} or ${auditoria.depois}::text ilike ${t} or ${auditoria.justificativa} ilike ${t} or ${auditoria.acao} ilike ${t})`);
+  }
   return db
     .select({
       id: auditoria.id,
