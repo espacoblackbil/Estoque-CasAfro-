@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db";
 import { executarAcao, exigirSessaoAdmin } from "@/server/sessao";
 import { emitirInventario, emitirRelatorio, fechamento, listarEmissoes, type TipoRelatorio } from "@/server/services/relatorios";
-import { listarFornecedores, listarProdutosAdmin } from "@/server/services/cadastros";
+import { listarCategorias, listarFornecedores, listarProdutosAdmin } from "@/server/services/cadastros";
 import { listarVendedores } from "@/server/services/usuarios";
 import { formatarData, formatarDataHora, hoje, intervaloDoMes } from "@/domain/datas";
 import { campo, inteiroOpcional } from "@/app/formularios";
@@ -25,6 +25,22 @@ async function acaoFechamento(fd: FormData) {
     const retif = novas.filter((x) => x.emissao.retificado).length;
     return `Fechamento: ${r.length} relatório(s); ${novas.length} nova(s) versão(ões)${retif ? `, ${retif} retificada(s)` : ""}; ${r.length - novas.length} sem alteração.`;
   });
+}
+
+async function acaoUsoSalao(fd: FormData) {
+  "use server";
+  const ator = await exigirSessaoAdmin();
+  const db = await getDb();
+  await executarAcao(() => emitirRelatorio(db, ator, {
+    tipo: "uso_salao",
+    periodo: periodoDoForm(fd),
+    filtroUsoSalao: {
+      produtoId: inteiroOpcional(fd, "usoProduto"),
+      categoriaId: inteiroOpcional(fd, "usoCategoria"),
+      fornecedorId: inteiroOpcional(fd, "usoFornecedor"),
+      usuarioId: inteiroOpcional(fd, "usoPessoa"),
+    },
+  }), "/relatorios", (r) => r.nova ? "Relatório de uso do salão emitido. Toque em PDF na lista abaixo." : "Nada mudou desde a última emissão; a versão existente foi mantida.");
 }
 
 async function acaoInventario(fd: FormData) {
@@ -71,19 +87,34 @@ export default async function Relatorios({ searchParams }: { searchParams: Busca
   const ator = await exigirSessaoAdmin();
   const db = await getDb();
   const { ok, erro } = await lerParams(searchParams);
-  const [emissoes, fornecedores, pessoas, produtos] = await Promise.all([listarEmissoes(db, ator, { limite: 100 }), listarFornecedores(db, ator), listarVendedores(db, ator), listarProdutosAdmin(db, ator, { incluirInativos: true })]);
+  const [emissoes, fornecedores, pessoas, produtos, categorias] = await Promise.all([listarEmissoes(db, ator, { limite: 100 }), listarFornecedores(db, ator), listarVendedores(db, ator), listarProdutosAdmin(db, ator, { incluirInativos: true }), listarCategorias(db)]);
   return (
     <>
       <Mensagens ok={ok} erro={erro} />
       <div className="cabecalho-pagina"><div><h1>Central de Relatórios</h1><p className="suave">Fechamento mensal em PDF. Correções posteriores geram versões retificadas; as anteriores ficam arquivadas.</p></div></div>
       <section className="cartao">
         <h2>Fechamento do período</h2>
-        <p className="suave">Gera o PDF geral, o resumo de comissões e os PDFs individuais de cada fornecedor com repasse e de cada colaborador com movimento.</p>
+        <p className="suave">Gera o PDF geral, o resumo de comissões, o uso do salão e os PDFs individuais de cada fornecedor com repasse e de cada colaborador com movimento.</p>
         <form action={acaoFechamento}>
           <SeletorPeriodo />
           <button className="btn primario">Gerar fechamento</button>
         </form>
       </section>
+      <section className="cartao">
+        <h2>Relatório de uso do salão</h2>
+        <p className="suave">Produtos retirados para uso no salão no período: por produto, por quem retirou e cada retirada, com o valor a custo/repasse. Filtros opcionais.</p>
+        <form action={acaoUsoSalao}>
+          <SeletorPeriodo />
+          <div className="linha-campos">
+            <div className="campo"><label>Produto</label><select name="usoProduto"><option value="">Todos</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
+            <div className="campo"><label>Categoria</label><select name="usoCategoria"><option value="">Todas</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></div>
+            <div className="campo"><label>Fornecedor</label><select name="usoFornecedor"><option value="">Todos</option>{fornecedores.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></div>
+            <div className="campo"><label>Quem retirou</label><select name="usoPessoa"><option value="">Todos</option>{pessoas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
+          </div>
+          <button className="btn primario">Gerar PDF de uso do salão</button>
+        </form>
+      </section>
+
       <section className="cartao">
         <h2>Relatório de inventário</h2>
         <p className="suave">Tudo o que está disponível no estoque agora, com quantidades e valores. Gere o geral, de um fornecedor ou de um produto.</p>

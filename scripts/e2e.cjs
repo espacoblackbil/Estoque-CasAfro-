@@ -228,6 +228,17 @@ const OUT = process.argv[2];
   assert.equal((await page.request.get(B + hrefInv)).status(), 200);
   etapa("relatório de inventário por fornecedor em PDF");
 
+  // ── Relatório de uso do salão (mês atual: consumo interno do óleo registrado acima) ──
+  const formUso = page.locator("form:has(button:has-text('Gerar PDF de uso do salão'))");
+  await formUso.locator("select[name=usoProduto]").selectOption({ label: "Óleo de Coco 120ml" });
+  await formUso.locator("button:has-text('Gerar PDF de uso do salão')").click();
+  await resultado("uso do salão");
+  const linhaUso = page.locator("tr", { hasText: "Relatório de uso do salão" }).first();
+  assert.match(await linhaUso.textContent(), /Produto: Óleo de Coco 120ml/);
+  const pdfUso = await page.request.get(B + (await linhaUso.locator("a:has-text('PDF')").getAttribute("href")));
+  assert.equal(pdfUso.status(), 200);
+  etapa("relatório PDF de uso do salão filtrado por produto");
+
   // ── Reposição e lucro (administradora principal) ──
   await page.goto(B + "/reposicao?mes=2026-09&por=produto");
   const rep = nbsp(await page.textContent("main"));

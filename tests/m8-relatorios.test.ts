@@ -147,11 +147,27 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
   it("Central de Relatórios — fechamento emite o pacote completo", async () => {
     const r = await fechamento(c.db, c.admin, SET);
     const tipos = r.map((x) => `${x.emissao.tipo}:${x.emissao.escopoId}`).sort();
-    expect(tipos).toEqual([`colaborador:${c.colab.id}`, "comissoes:0", `fornecedor:${fornId}`, "geral:0"].sort());
+    expect(tipos).toEqual([`colaborador:${c.colab.id}`, "comissoes:0", `fornecedor:${fornId}`, "geral:0", "uso_salao:0"].sort());
     const lista = await listarEmissoes(c.db, c.admin);
     expect(lista.some((l) => l.tipo === "fornecedor" && l.escopo === "Ayo Cosméticos")).toBe(true);
     // relatórios sem alterações não geram novas versões
     const r2 = await fechamento(c.db, c.admin, SET);
     expect(r2.every((x) => !x.nova)).toBe(true);
+  });
+});
+
+describe("M8 · versão nova de período em andamento não é retificação", () => {
+  it("mês atual: nova venda gera versão 2 sem marca de retificado", async () => {
+    const c = await novoCenario();
+    const { hoje, intervaloDoMes } = await import("@/domain/datas");
+    const [de, ate] = intervaloDoMes(hoje().slice(0, 7));
+    const p = await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3000, custoCents: 1000 });
+    await registrarEntrada(c.db, c.admin, { produtoId: p.id, quantidade: 5 });
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "mes-atual-venda-1", colaboradorId: c.colab.id, itens: [{ produtoId: p.id, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 3000 }] });
+    const v1 = await emitirRelatorio(c.db, c.admin, { tipo: "geral", periodo: { de, ate } });
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "mes-atual-venda-2", colaboradorId: c.colab.id, itens: [{ produtoId: p.id, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 3000 }] });
+    const v2 = await emitirRelatorio(c.db, c.admin, { tipo: "geral", periodo: { de, ate } });
+    expect(v1.emissao).toMatchObject({ versao: 1, retificado: false });
+    expect(v2.emissao).toMatchObject({ versao: 2, retificado: false, alteracoes: null });
   });
 });

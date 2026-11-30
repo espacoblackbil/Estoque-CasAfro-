@@ -102,3 +102,39 @@ describe("M10 · histórico de uso do salão", () => {
     await expect(listarUsoSalao(c.db, c.colab, { fornecedorId: f.id })).rejects.toThrow("restrito");
   });
 });
+
+describe("M10 · relatório PDF de uso do salão", () => {
+  it("emite com filtros, totais corretos, versões/retificação e entra no fechamento", async () => {
+    const c = await novoCenario();
+    const { registrarSaida, corrigirMovimentacao } = await import("@/server/services/estoque");
+    const { emitirRelatorio, fechamento, listarEmissoes, obterPdf } = await import("@/server/services/relatorios");
+    const f = await salvarFornecedor(c.db, c.admin, { nome: "Floresça" });
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3000 })).id;
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel baby hair", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: oleo, quantidade: 10, dataEfetiva: "2026-09-01" });
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10, dataEfetiva: "2026-09-01" });
+    await registrarUsoSalao(c.db, c.admin, { chaveIdempotencia: "pdf-salao-0001", dataEfetiva: "2026-09-10", itens: [{ produtoId: oleo, quantidade: 1 }, { produtoId: gel, quantidade: 2 }], observacao: "Cliente Ana" });
+    const avulso = await registrarSaida(c.db, c.admin, { produtoId: gel, tipo: "consumo_interno", quantidade: 1, dataEfetiva: "2026-09-20" });
+    const SET = { de: "2026-09-01", ate: "2026-09-30" };
+
+    const { emissao: v1 } = await emitirRelatorio(c.db, c.admin, { tipo: "uso_salao", periodo: SET });
+    expect((v1.dados as { totais: unknown }).totais).toEqual({ retiradas: 2, unidades: 4, valorCents: 3000 + 3000 + 1500 });
+    const { emissao: soGel } = await emitirRelatorio(c.db, c.admin, { tipo: "uso_salao", periodo: SET, filtroUsoSalao: { produtoId: gel } });
+    expect(soGel.filtro).toBe(`produto:${gel}`);
+    expect((soGel.dados as { totais: unknown }).totais).toEqual({ retiradas: 2, unidades: 3, valorCents: 4500 });
+    expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === soGel.id)?.escopo).toBe("Produto: Gel baby hair");
+    await expect(emitirRelatorio(c.db, c.colab, { tipo: "uso_salao", periodo: SET })).rejects.toThrow("permissão");
+
+    // corrigir uma retirada do período gera versão retificada
+    await corrigirMovimentacao(c.db, c.admin, avulso.id, { quantidade: 2, dataEfetiva: "2026-09-20", justificativa: "Foram 2 unidades" });
+    const { emissao: v2, nova } = await emitirRelatorio(c.db, c.admin, { tipo: "uso_salao", periodo: SET });
+    expect(nova).toBe(true);
+    expect(v2).toMatchObject({ versao: 2, retificado: true });
+
+    const pacote = await fechamento(c.db, c.admin, SET);
+    expect(pacote.some((r) => r.emissao.tipo === "uso_salao")).toBe(true);
+    const { pdf, nome } = await obterPdf(c.db, c.admin, soGel.id);
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(nome).toBe(`casafro-uso_salao-produto-${gel}-2026-09-01_2026-09-30-v1.pdf`);
+  });
+});

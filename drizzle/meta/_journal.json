@@ -43,6 +43,13 @@
       "when": 1794953521793,
       "tag": "0005_retiradas_salao",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796080496037,
+      "tag": "0006_relatorio_uso_salao",
+      "breakpoints": true
     }
   ]
 }

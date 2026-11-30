@@ -28,8 +28,9 @@ import {
   totaisComissoesPeriodo, validarPeriodo, valoresEstoque, type Periodo,
 } from "./financeiro";
 import { exigirAdmin, type Ator } from "./permissoes";
+import { listarUsoSalao, type FiltroUsoSalao } from "./estoque";
 
-export type TipoRelatorio = "geral" | "fornecedor" | "colaborador" | "comissoes";
+export type TipoRelatorio = "geral" | "fornecedor" | "colaborador" | "comissoes" | "uso_salao";
 export type TipoEmissao = TipoRelatorio | "inventario";
 
 const R = formatarBRL;
@@ -219,8 +220,9 @@ export async function dadosComissoes(db: DB, ator: Ator, p: Periodo) {
   };
 }
 
-async function montarDados(db: DB, ator: Ator, tipo: TipoRelatorio, escopoId: number, p: Periodo) {
+async function montarDados(db: DB, ator: Ator, tipo: TipoRelatorio, escopoId: number, p: Periodo, filtro: FiltroUsoSalao = {}) {
   switch (tipo) {
+    case "uso_salao": return dadosUsoSalao(db, ator, p, filtro);
     case "geral": return dadosGeral(db, ator, p);
     case "fornecedor": return dadosFornecedor(db, ator, escopoId, p);
     case "colaborador": return dadosColaborador(db, ator, escopoId, p);
@@ -462,6 +464,7 @@ function blocosComissoes(d: Awaited<ReturnType<typeof dadosComissoes>>): Bloco[]
 }
 
 const TITULOS: Record<TipoEmissao, string> = {
+  uso_salao: "Relatório de uso do salão",
   inventario: "Relatório de inventário",
   geral: "Relatório geral",
   fornecedor: "Prestação de contas ao fornecedor",
@@ -488,6 +491,7 @@ const ROTULO_CAMPO: Record<string, string> = {
   vendasLiquidasCents: "Vendas líquidas", comissaoGeradaCents: "Comissão gerada",
   estornosCents: "Estornos", ajustesNegativosCents: "Ajustes negativos", pagoCents: "Pago", saldoPendenteCents: "Saldo pendente",
   geradoCents: "Comissões geradas",
+  retiradas: "Retiradas", unidades: "Unidades", valorCents: "Valor a custo/repasse",
 };
 
 function fmtCampo(campo: string, v: number) {
@@ -497,31 +501,35 @@ function fmtCampo(campo: string, v: number) {
 export async function emitirRelatorio(
   db: DB,
   ator: Ator,
-  args: { tipo: TipoRelatorio; escopoId?: number; periodo: Periodo },
+  args: { tipo: TipoRelatorio; escopoId?: number; periodo: Periodo; filtroUsoSalao?: FiltroUsoSalao },
 ) {
   exigirAdmin(ator);
   const p = validarPeriodo(args.periodo);
   const escopoId = args.tipo === "fornecedor" || args.tipo === "colaborador" ? (args.escopoId ?? 0) : 0;
   if ((args.tipo === "fornecedor" || args.tipo === "colaborador") && !escopoId) throw new ErroNegocio("Selecione o fornecedor/colaborador.");
 
-  const dados = await montarDados(db, ator, args.tipo, escopoId, p);
+  const fUso = args.tipo === "uso_salao" ? (args.filtroUsoSalao ?? {}) : {};
+  const filtro = args.tipo === "uso_salao" ? filtroUsoSalaoTexto(fUso) : "";
+  const dados = await montarDados(db, ator, args.tipo, escopoId, p, fUso);
   const hash = hashDados(dados);
 
   return db.transaction(async (tx) => {
     // serializa emissões do mesmo relatório
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${args.tipo}:${escopoId}:${p.de}:${p.ate}`}))`);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${args.tipo}:${escopoId}:${filtro}:${p.de}:${p.ate}`}))`);
     const [ultima] = await tx
       .select()
       .from(relatorioEmissoes)
-      .where(and(eq(relatorioEmissoes.tipo, args.tipo), eq(relatorioEmissoes.escopoId, escopoId), eq(relatorioEmissoes.inicio, p.de), eq(relatorioEmissoes.fim, p.ate)))
+      .where(and(eq(relatorioEmissoes.tipo, args.tipo), eq(relatorioEmissoes.escopoId, escopoId), eq(relatorioEmissoes.filtro, filtro), eq(relatorioEmissoes.inicio, p.de), eq(relatorioEmissoes.fim, p.ate)))
       .orderBy(desc(relatorioEmissoes.versao))
       .limit(1);
     if (ultima && ultima.hashDados === hash) return { emissao: ultima, nova: false };
 
     const versao = (ultima?.versao ?? 0) + 1;
-    const retificado = versao > 1;
+    // Retificação = o período já tinha terminado quando a versão anterior foi emitida e os dados mudaram.
+    // Se o período ainda estava em andamento, a nova versão é só uma atualização.
+    const retificado = !!ultima && hoje(ultima.emitidoEm) > p.ate;
     let alteracoes: { totais: Alteracao[]; registros: unknown[] } | null = null;
-    if (ultima) {
+    if (ultima && retificado) {
       const registros = await tx
         .select({ acao: auditoria.acao, entidade: auditoria.entidade, entidadeId: auditoria.entidadeId, justificativa: auditoria.justificativa, dataEfetiva: auditoria.dataEfetiva, criadoEm: auditoria.criadoEm, usuario: usuarios.nome })
         .from(auditoria)
@@ -539,11 +547,13 @@ export async function emitirRelatorio(
     const subtitulo =
       args.tipo === "fornecedor" ? (dados as Awaited<ReturnType<typeof dadosFornecedor>>).fornecedor.nome
       : args.tipo === "colaborador" ? (dados as Awaited<ReturnType<typeof dadosColaborador>>).colaborador.nome
+      : args.tipo === "uso_salao" ? (dados as Awaited<ReturnType<typeof dadosUsoSalao>>).escopo
       : undefined;
     const blocos: Bloco[] =
       args.tipo === "geral" ? blocosGeral(dados as Awaited<ReturnType<typeof dadosGeral>>)
       : args.tipo === "fornecedor" ? blocosFornecedor(dados as Awaited<ReturnType<typeof dadosFornecedor>>)
       : args.tipo === "colaborador" ? blocosColaborador(dados as Awaited<ReturnType<typeof dadosColaborador>>)
+      : args.tipo === "uso_salao" ? blocosUsoSalao(dados as Awaited<ReturnType<typeof dadosUsoSalao>>)
       : blocosComissoes(dados as Awaited<ReturnType<typeof dadosComissoes>>);
     if (alteracoes) {
       blocos.push({
@@ -581,6 +591,7 @@ export async function emitirRelatorio(
       .values({
         tipo: args.tipo,
         escopoId,
+        filtro,
         inicio: p.de,
         fim: p.ate,
         versao,
@@ -604,6 +615,12 @@ export async function fechamento(db: DB, ator: Ator, periodo: Periodo) {
   const resultados = [];
   resultados.push(await emitirRelatorio(db, ator, { tipo: "geral", periodo: p }));
   resultados.push(await emitirRelatorio(db, ator, { tipo: "comissoes", periodo: p }));
+  const [usoNoPeriodo] = await db
+    .select({ id: movimentacoes.id })
+    .from(movimentacoes)
+    .where(and(eq(movimentacoes.tipo, "consumo_interno"), eq(movimentacoes.anulada, false), gte(movimentacoes.dataEfetiva, p.de), lte(movimentacoes.dataEfetiva, p.ate)))
+    .limit(1);
+  if (usoNoPeriodo) resultados.push(await emitirRelatorio(db, ator, { tipo: "uso_salao", periodo: p }));
   const fornecedoresComRepasse = await db
     .selectDistinct({ id: movimentacoes.fornecedorId })
     .from(movimentacoes)
@@ -647,6 +664,7 @@ export async function listarEmissoes(db: DB, ator: Ator, filtro: { de?: string; 
   const forn = await db.select({ id: fornecedores.id, nome: fornecedores.nome }).from(fornecedores);
   const pess = await db.select({ id: usuarios.id, nome: usuarios.nome }).from(usuarios);
   const prods = await db.select({ id: produtos.id, nome: produtos.nome }).from(produtos);
+  const cats = await db.select({ id: categorias.id, nome: categorias.nome }).from(categorias);
   const escopoInventario = (filtro: string) => {
     const [tipo, id] = filtro.split(":");
     if (tipo === "fornecedor") return `Fornecedor: ${forn.find((f) => f.id === Number(id))?.nome ?? id}`;
@@ -659,6 +677,7 @@ export async function listarEmissoes(db: DB, ator: Ator, filtro: { de?: string; 
     escopo: l.tipo === "fornecedor" ? forn.find((f) => f.id === l.escopoId)?.nome
       : l.tipo === "colaborador" ? pess.find((u) => u.id === l.escopoId)?.nome
       : l.tipo === "inventario" ? escopoInventario(l.filtro)
+      : l.tipo === "uso_salao" ? descreverFiltroUsoSalao(l.filtro, { fornecedores: forn, pessoas: pess, produtos: prods, categorias: cats })
       : null,
   }));
 }
@@ -667,7 +686,7 @@ export async function obterPdf(db: DB, ator: Ator, id: number) {
   exigirAdmin(ator);
   const [e] = await db.select().from(relatorioEmissoes).where(eq(relatorioEmissoes.id, id));
   if (!e) throw new ErroNegocio("Relatório não encontrado.");
-  const sufixo = e.tipo === "inventario" ? `${e.filtro ? `-${e.filtro.replace(":", "-")}` : ""}-${e.inicio}` : `${e.escopoId ? `-${e.escopoId}` : ""}-${e.inicio}_${e.fim}`;
+  const sufixo = e.tipo === "uso_salao" ? `${e.filtro ? `-${e.filtro.replace(/[:;]/g, "-")}` : ""}-${e.inicio}_${e.fim}` : e.tipo === "inventario" ? `${e.filtro ? `-${e.filtro.replace(":", "-")}` : ""}-${e.inicio}` : `${e.escopoId ? `-${e.escopoId}` : ""}-${e.inicio}_${e.fim}`;
   const nome = `casafro-${e.tipo}${sufixo}-v${e.versao}${e.retificado ? "-retificado" : ""}.pdf`;
   return { nome, pdf: Buffer.from(e.pdfBase64, "base64") };
 }
@@ -833,4 +852,125 @@ export async function emitirInventario(db: DB, ator: Ator, f: FiltroInventario =
       .returning();
     return { emissao, nova: true };
   });
+}
+
+// ───────────────────────────── Uso do salão ─────────────────────────────
+
+const CHAVES_FILTRO_USO = ["produto", "categoria", "fornecedor", "usuario"] as const;
+const CAMPO_FILTRO_USO = { produto: "produtoId", categoria: "categoriaId", fornecedor: "fornecedorId", usuario: "usuarioId" } as const;
+
+/** "produto:3;usuario:5" — forma estável de gravar o filtro do relatório. */
+export function filtroUsoSalaoTexto(f: FiltroUsoSalao): string {
+  return CHAVES_FILTRO_USO.filter((k) => f[CAMPO_FILTRO_USO[k]]).map((k) => `${k}:${f[CAMPO_FILTRO_USO[k]]}`).join(";");
+}
+
+function descreverFiltroUsoSalao(
+  texto: string,
+  nomes: { fornecedores: { id: number; nome: string }[]; pessoas: { id: number; nome: string }[]; produtos: { id: number; nome: string }[]; categorias?: { id: number; nome: string }[] },
+) {
+  if (!texto) return "Geral (todas as retiradas)";
+  return texto.split(";").map((parte) => {
+    const [k, id] = parte.split(":");
+    const n = Number(id);
+    if (k === "produto") return `Produto: ${nomes.produtos.find((x) => x.id === n)?.nome ?? id}`;
+    if (k === "fornecedor") return `Fornecedor: ${nomes.fornecedores.find((x) => x.id === n)?.nome ?? id}`;
+    if (k === "usuario") return `Retirado por: ${nomes.pessoas.find((x) => x.id === n)?.nome ?? id}`;
+    return `Categoria: ${nomes.categorias?.find((x) => x.id === n)?.nome ?? id}`;
+  }).join(" · ");
+}
+
+/** Retiradas para uso do salão no período (tela de venda e consumo lançado no Estoque). */
+export async function dadosUsoSalao(db: DB, ator: Ator, p: Periodo, f: FiltroUsoSalao = {}) {
+  exigirAdmin(ator);
+  const grupos = await listarUsoSalao(db, ator, { ...f, de: p.de, ate: p.ate });
+  const filtraItens = !!(f.produtoId || f.fornecedorId || f.categoriaId);
+  const linhas = grupos
+    .flatMap((g) => g.itens.filter((i) => !filtraItens || i.corresponde).map((i) => ({
+      data: g.dataEfetiva,
+      retirada: g.retiradaId ? `#${g.retiradaId}` : "Estoque",
+      usuario: g.usuario,
+      produto: i.produto,
+      quantidade: i.quantidade,
+      valorCents: i.valorCents ?? 0,
+      observacao: g.observacao ?? "",
+    })))
+    .sort((a, b) => a.data.localeCompare(b.data) || a.retirada.localeCompare(b.retirada) || a.produto.localeCompare(b.produto, "pt-BR"));
+  const somar = (chave: (l: (typeof linhas)[number]) => string) => {
+    const m = new Map<string, { nome: string; unidades: number; valorCents: number }>();
+    for (const l of linhas) {
+      const k = chave(l);
+      const atual = m.get(k) ?? { nome: k, unidades: 0, valorCents: 0 };
+      atual.unidades += l.quantidade;
+      atual.valorCents += l.valorCents;
+      m.set(k, atual);
+    }
+    return [...m.values()].sort((a, b) => b.unidades - a.unidades || a.nome.localeCompare(b.nome, "pt-BR"));
+  };
+  const [cats, forn, pess, prods] = await Promise.all([
+    db.select({ id: categorias.id, nome: categorias.nome }).from(categorias),
+    db.select({ id: fornecedores.id, nome: fornecedores.nome }).from(fornecedores),
+    db.select({ id: usuarios.id, nome: usuarios.nome }).from(usuarios),
+    db.select({ id: produtos.id, nome: produtos.nome }).from(produtos),
+  ]);
+  return {
+    escopo: descreverFiltroUsoSalao(filtroUsoSalaoTexto(f), { categorias: cats, fornecedores: forn, pessoas: pess, produtos: prods }),
+    totais: {
+      retiradas: new Set(linhas.map((l) => `${l.data}|${l.retirada}|${l.usuario}`)).size,
+      unidades: linhas.reduce((a, l) => a + l.quantidade, 0),
+      valorCents: linhas.reduce((a, l) => a + l.valorCents, 0),
+    },
+    porProduto: somar((l) => l.produto),
+    porPessoa: somar((l) => l.usuario),
+    linhas,
+  };
+}
+
+function blocosUsoSalao(d: Awaited<ReturnType<typeof dadosUsoSalao>>): Bloco[] {
+  const t = d.totais;
+  return [
+    { tipo: "paragrafo", texto: `Escopo: ${d.escopo}. Produtos retirados para uso no salão (consumo interno): saem do estoque sem faturamento nem comissão.` },
+    {
+      tipo: "kpis",
+      itens: [
+        { rotulo: "Retiradas", valor: String(t.retiradas) },
+        { rotulo: "Unidades usadas", valor: String(t.unidades) },
+        { rotulo: "Valor a custo/repasse", valor: R(t.valorCents), destaque: true },
+      ],
+    },
+    {
+      tipo: "tabela",
+      titulo: "Por produto",
+      colunas: [{ titulo: "Produto", largura: 6 }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
+      linhas: d.porProduto.map((x) => [x.nome, String(x.unidades), R(x.valorCents)]),
+      total: ["Total", String(t.unidades), R(t.valorCents)],
+      vazio: "Nenhuma retirada no período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Por quem retirou",
+      colunas: [{ titulo: "Pessoa", largura: 6 }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
+      linhas: d.porPessoa.map((x) => [x.nome, String(x.unidades), R(x.valorCents)]),
+      vazio: "Nenhuma retirada no período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Retiradas detalhadas",
+      colunas: [
+        { titulo: "Data", largura: 1.5 },
+        { titulo: "Retirada", largura: 1.3 },
+        { titulo: "Quem", largura: 2 },
+        { titulo: "Produto", largura: 3 },
+        { titulo: "Qtd.", largura: 0.8, alinhar: "right" },
+        { titulo: "Valor", largura: 1.6, alinhar: "right" },
+        { titulo: "Observação", largura: 2.8 },
+      ],
+      linhas: d.linhas.map((l) => [formatarData(l.data), l.retirada, l.usuario, l.produto, String(l.quantidade), R(l.valorCents), l.observacao]),
+      vazio: "Nenhuma retirada no período.",
+    },
+    {
+      tipo: "paragrafo",
+      suave: true,
+      texto: "Valor: próprios pelo custo médio na data da retirada; consignados pelo repasse devido ao fornecedor. \"Estoque\" indica consumo lançado diretamente na tela Estoque.",
+    },
+  ];
 }

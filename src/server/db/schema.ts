@@ -46,7 +46,7 @@ export const classificacaoEnum = pgEnum("classificacao_divergencia", [
 ]);
 export const formaPagamentoEnum = pgEnum("forma_pagamento", ["pix", "dinheiro", "debito", "credito"]);
 export const tipoComissaoEnum = pgEnum("tipo_lancamento_comissao", ["gerada", "estorno", "ajuste_negativo"]);
-export const tipoRelatorioEnum = pgEnum("tipo_relatorio", ["geral", "fornecedor", "colaborador", "comissoes", "inventario"]);
+export const tipoRelatorioEnum = pgEnum("tipo_relatorio", ["geral", "fornecedor", "colaborador", "comissoes", "inventario", "uso_salao"]);
 
 const criadoEm = () => timestamp("criado_em", { withTimezone: true }).notNull().defaultNow();
 
