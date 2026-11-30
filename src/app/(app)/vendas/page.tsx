@@ -2,14 +2,26 @@ import Link from "next/link";
 import { getDb } from "@/server/db";
 import { exigirSessao, mensagemDeErro } from "@/server/sessao";
 import { listarVendas } from "@/server/services/vendas";
+import { listarUsoSalao } from "@/server/services/estoque";
 import { listarVendedores } from "@/server/services/usuarios";
 import { listarCategorias, listarFornecedores, listarProdutosPublico } from "@/server/services/cadastros";
 import { ehAdmin } from "@/server/services/permissoes";
 import { arred, formatarBRL as R } from "@/domain/money";
-import { formatarData, hoje, intervaloDoMes } from "@/domain/datas";
+import { formatarData, formatarDataHora, hoje, intervaloDoMes } from "@/domain/datas";
 import { Mensagens, lerParams, type BuscaParams } from "@/components/Mensagens";
 
 const SITUACAO: Record<string, [string, string]> = { ativa: ["Ativa", "verde"], cancelada: ["Cancelada", "rosa"], devolvida_parcial: ["Devolução parcial", "amarelo"] };
+/** Mantém os filtros ao trocar de aba. */
+function qsFiltros(f: { de: string; ate: string; colaboradorId?: number; produtoId?: number; fornecedorId?: number; categoriaId?: number }, tipo: string) {
+  const q = new URLSearchParams({ de: f.de, ate: f.ate });
+  if (tipo) q.set("tipo", tipo);
+  if (f.produtoId) q.set("produto", String(f.produtoId));
+  if (f.categoriaId) q.set("categoria", String(f.categoriaId));
+  if (f.fornecedorId) q.set("fornecedor", String(f.fornecedorId));
+  if (f.colaboradorId) q.set("colaborador", String(f.colaboradorId));
+  return q.toString();
+}
+
 const num = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
 export default async function Vendas({ searchParams }: { searchParams: BuscaParams }) {
@@ -27,6 +39,7 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
     categoriaId: num(s("categoria")),
   };
   const filtraItens = !!(filtro.produtoId || filtro.fornecedorId || filtro.categoriaId);
+  const salao = s("tipo") === "salao";
 
   const [produtos, categorias, fornecedores, vendedores] = await Promise.all([
     listarProdutosPublico(db, ator, undefined, true),
@@ -35,9 +48,11 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
     admin ? listarVendedores(db, ator) : Promise.resolve([]),
   ]);
   let lista: Awaited<ReturnType<typeof listarVendas>> = [];
+  let retiradas: Awaited<ReturnType<typeof listarUsoSalao>> = [];
   let erroFiltro: string | undefined;
   try {
-    lista = await listarVendas(db, ator, filtro);
+    if (salao) retiradas = await listarUsoSalao(db, ator, { ...filtro, usuarioId: filtro.colaboradorId });
+    else lista = await listarVendas(db, ator, filtro);
   } catch (e) {
     erroFiltro = mensagemDeErro(e) ?? "Filtro inválido.";
   }
@@ -59,15 +74,26 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
       <Mensagens ok={ok} erro={erro ?? erroFiltro} />
       <div className="cabecalho-pagina">
         <div>
-          <h1>{admin ? "Vendas" : "Minhas vendas"}</h1>
-          <p className="suave">{formatarData(filtro.de)} a {formatarData(filtro.ate)} · {lista.length} venda(s) · {R(validas.reduce((a, v) => a + v.liquidoCents, 0))}</p>
+          <h1>{salao ? "Uso do salão" : admin ? "Vendas" : "Minhas vendas"}</h1>
+          <p className="suave">
+            {formatarData(filtro.de)} a {formatarData(filtro.ate)} ·{" "}
+            {salao
+              ? `${retiradas.length} retirada(s) · ${retiradas.reduce((a, r) => a + r.itens.reduce((b, i) => b + i.quantidade, 0), 0)} unidade(s)`
+              : `${lista.length} venda(s) · ${R(validas.reduce((a, v) => a + v.liquidoCents, 0))}`}
+          </p>
         </div>
-        <Link className="btn amarelo" href="/vender">＋ Nova venda</Link>
+        <Link className="btn amarelo" href="/vender">{salao ? "＋ Nova retirada" : "＋ Nova venda"}</Link>
+      </div>
+
+      <div className="modos" role="tablist" aria-label="Histórico" style={{ marginBottom: 16 }}>
+        <Link role="tab" aria-selected={!salao} className={`modo-link ${!salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "")}`}>🛒 Vendas</Link>
+        <Link role="tab" aria-selected={salao} className={`modo-link ${salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "salao")}`}>✂ Uso do salão</Link>
       </div>
 
       <details className="cartao" open={filtraItens || !!s("de") || !!s("colaborador")}>
-        <summary>Filtrar vendas{filtrosAtivos.length ? ` (${filtrosAtivos.length} filtro(s) ativo(s))` : ""}</summary>
+        <summary>{salao ? "Filtrar retiradas" : "Filtrar vendas"}{filtrosAtivos.length ? ` (${filtrosAtivos.length} filtro(s) ativo(s))` : ""}</summary>
         <form method="get">
+          {salao && <input type="hidden" name="tipo" value="salao" />}
           <div className="linha-campos">
             <div className="campo"><label>De</label><input type="date" name="de" defaultValue={filtro.de} /></div>
             <div className="campo"><label>Até</label><input type="date" name="ate" defaultValue={filtro.ate} /></div>
@@ -85,24 +111,60 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
               </div>
             )}
             {admin && (
-              <div className="campo"><label>Colaborador</label>
+              <div className="campo"><label>{salao ? "Quem retirou" : "Colaborador"}</label>
                 <select name="colaborador" defaultValue={filtro.colaboradorId ?? ""}><option value="">Todos</option>{vendedores.map((v) => <option key={v.id} value={v.id}>{v.nome}</option>)}</select>
               </div>
             )}
           </div>
           <div className="acoes">
             <button className="btn primario">Aplicar filtros</button>
-            <Link className="btn" href="/vendas">Limpar</Link>
+            <Link className="btn" href={salao ? "/vendas?tipo=salao" : "/vendas"}>Limpar</Link>
           </div>
         </form>
       </details>
 
-      {filtraItens && (
+      {filtraItens && !salao && (
         <div className="aviso atencao">
           {filtrosAtivos.join(" · ")}: <strong>{unidadesFiltradas} unidade(s)</strong> vendida(s) · <strong>{R(valorFiltrado)}</strong> (líquido, já sem devoluções)
         </div>
       )}
 
+      {salao && filtraItens && (
+        <div className="aviso atencao">
+          {filtrosAtivos.join(" · ")}: <strong>{retiradas.reduce((a, r) => a + r.itens.filter((i) => i.corresponde).reduce((b, i) => b + i.quantidade, 0), 0)} unidade(s)</strong> retirada(s) para o salão
+          {admin && <> · <strong>{R(retiradas.reduce((a, r) => a + r.itens.filter((i) => i.corresponde).reduce((b, i) => b + (i.valorCents ?? 0), 0), 0))}</strong> a custo/repasse</>}
+        </div>
+      )}
+
+      {salao && (
+        <section className="cartao">
+          <ul className="lista">
+            {retiradas.map((r) => (
+              <li key={r.chave} style={{ display: "block" }}>
+                <div className="acoes" style={{ justifyContent: "space-between" }}>
+                  <strong>{r.retiradaId ? `Retirada #${r.retiradaId}` : "Consumo lançado no Estoque"}</strong>
+                  <span className="selo amarelo">uso do salão</span>
+                </div>
+                <div className="suave" style={{ fontSize: "0.85rem" }}>
+                  {formatarData(r.dataEfetiva)} · {r.usuario} · registrado em {formatarDataHora(r.registradoEm)}
+                  {r.observacao && <><br />{r.observacao}</>}
+                </div>
+                <ul style={{ listStyle: "none", padding: 0, margin: "6px 0 0" }}>
+                  {r.itens.map((i, k) => (
+                    <li key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "2px 0", border: 0, fontWeight: filtraItens && i.corresponde ? 700 : 400, opacity: filtraItens && !i.corresponde ? 0.6 : 1 }}>
+                      <span>{i.quantidade}× {i.produto}</span>
+                      {admin && "valorCents" in i && <span className="num suave">{R(i.valorCents ?? 0)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+            {retiradas.length === 0 && <li className="suave">Nenhuma retirada para o salão com esses filtros.</li>}
+          </ul>
+        </section>
+      )}
+
+      {!salao && (
       <section className="cartao">
         <ul className="lista">
           {lista.map((v) => (
@@ -132,6 +194,7 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
           {lista.length === 0 && <li className="suave">Nenhuma venda encontrada com esses filtros.</li>}
         </ul>
       </section>
+      )}
     </>
   );
 }

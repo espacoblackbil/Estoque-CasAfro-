@@ -138,6 +138,7 @@ export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<nu
         <div className="aviso ok">Retirada para uso do salão registrada{respostaSalao.duplicada ? " (já havia sido gravada — nada foi duplicado)" : `: ${respostaSalao.unidades} unidade(s) saíram do estoque`}.</div>
         <div className="acoes" style={{ justifyContent: "center" }}>
           <button className="btn amarelo" onClick={() => setRespostaSalao(null)}>＋ Nova retirada</button>
+          <Link className="btn" href="/vendas?tipo=salao">Ver retiradas</Link>
           <button className="btn" onClick={() => { setRespostaSalao(null); setModo("venda"); }}>Voltar para vendas</button>
         </div>
       </div>

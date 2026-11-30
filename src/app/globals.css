@@ -171,7 +171,8 @@ details[open] > summary { margin-bottom: 12px; }
 .produto-btn .qtd-cartao { justify-content: flex-end; gap: 8px; padding: 0 12px 10px; }
 .modos { display: flex; gap: 6px; background: #ece9e1; padding: 4px; border-radius: 12px; }
 .modos button { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-weight: 600; color: var(--suave); cursor: pointer; }
-.modos button.ativo { background: #fff; color: var(--tinta); box-shadow: var(--sombra); }
+.modos button.ativo, .modos .modo-link.ativo { background: #fff; color: var(--tinta); box-shadow: var(--sombra); }
+.modos .modo-link { flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 9px; font-weight: 600; color: var(--suave); text-decoration: none; }
 @media (min-width: 900px) { .modos { grid-column: 1 / -1; } }
 .produto-btn:hover { border-color: var(--verde); background: var(--verde-claro); }
 .produto-btn:active { transform: scale(0.98); }

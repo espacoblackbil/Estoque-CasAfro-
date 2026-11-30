@@ -65,3 +65,40 @@ describe("M10 · retirada de vários produtos para uso do salão", () => {
     await expect(c.db.execute(sql`delete from retiradas_salao`)).rejects.toThrow();
   });
 });
+
+describe("M10 · histórico de uso do salão", () => {
+  it("agrupa por retirada, inclui consumo lançado no Estoque, filtra e protege valores", async () => {
+    const c = await novoCenario();
+    const { listarUsoSalao, registrarSaida } = await import("@/server/services/estoque");
+    const { salvarCategoria } = await import("@/server/services/cadastros");
+    const cat = (await salvarCategoria(c.db, c.admin, { nome: "Cosméticos" })).id;
+    const f = await salvarFornecedor(c.db, c.admin, { nome: "Floresça" });
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", categoriaId: cat, fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3000 })).id;
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel baby hair", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: oleo, quantidade: 10 });
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10 });
+    await registrarUsoSalao(c.db, c.colab, { chaveIdempotencia: "historico-salao-1", itens: [{ produtoId: oleo, quantidade: 1 }, { produtoId: gel, quantidade: 2 }], observacao: "Cliente Ana" });
+    await registrarUsoSalao(c.db, c.colab2, { chaveIdempotencia: "historico-salao-2", itens: [{ produtoId: gel, quantidade: 1 }] });
+    await registrarSaida(c.db, c.admin, { produtoId: oleo, tipo: "consumo_interno", quantidade: 1, justificativa: "Lançado no estoque" });
+    await registrarSaida(c.db, c.admin, { produtoId: gel, tipo: "perda", quantidade: 1 }); // perda não é uso do salão
+
+    const tudo = await listarUsoSalao(c.db, c.admin);
+    expect(tudo.length).toBe(3);
+    const ana = tudo.find((g) => g.observacao === "Cliente Ana")!;
+    expect(ana).toMatchObject({ origem: "venda", usuario: "Carla Colab" });
+    expect(ana.itens).toEqual([
+      { produtoId: oleo, produto: "Óleo", quantidade: 1, corresponde: true, valorCents: 3000 },
+      { produtoId: gel, produto: "Gel baby hair", quantidade: 2, corresponde: true, valorCents: 3000 },
+    ]);
+    expect(tudo.find((g) => g.origem === "estoque")).toMatchObject({ observacao: "Lançado no estoque", usuario: "Ana Admin" });
+
+    expect((await listarUsoSalao(c.db, c.admin, { produtoId: gel })).length).toBe(2);
+    expect((await listarUsoSalao(c.db, c.admin, { fornecedorId: f.id })).length).toBe(2);
+    expect((await listarUsoSalao(c.db, c.admin, { categoriaId: cat, usuarioId: c.colab.id })).map((g) => g.observacao)).toEqual(["Cliente Ana"]);
+
+    const minhas = await listarUsoSalao(c.db, c.colab);
+    expect(minhas.length).toBe(1);
+    expect(JSON.stringify(minhas)).not.toMatch(/valorCents/);
+    await expect(listarUsoSalao(c.db, c.colab, { fornecedorId: f.id })).rejects.toThrow("restrito");
+  });
+});

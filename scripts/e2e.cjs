@@ -256,6 +256,20 @@ const OUT = process.argv[2];
   assert.match(await page.textContent(".aviso.ok"), /3 unidade\(s\) saíram do estoque/);
   etapa("colaboradora registra uso do salão com vários produtos de uma vez");
 
+  await page.click("text=Ver retiradas");
+  await page.waitForSelector("h1:has-text('Uso do salão')");
+  const retiradas = nbsp(await page.textContent("main"));
+  assert.match(retiradas, /Hidratação da cliente Ana/);
+  assert.match(retiradas, /2× Máscara Nutritiva 500g/);
+  assert.match(retiradas, /1× Óleo de Coco 120ml/);
+  assert.doesNotMatch(retiradas, /R\$/); // colaboradora não vê valores de custo/repasse
+  await page.click("summary:has-text('Filtrar retiradas')");
+  await page.selectOption("select[name=produto]", { label: "Óleo de Coco 120ml" });
+  await page.click("text=Aplicar filtros");
+  await page.waitForSelector(".aviso.atencao");
+  assert.match(nbsp(await page.textContent(".aviso.atencao")), /1 unidade\(s\) retirada\(s\) para o salão/);
+  etapa("histórico de uso do salão com filtro por produto (sem valores para a colaboradora)");
+
   await page.goto(B + "/produtos");
   assert.doesNotMatch(await page.content(), /repasse|custo/i);
   for (const rota of ["/estoque", "/financeiro", "/reposicao", "/relatorios", "/auditoria", "/configuracoes", "/usuarios", "/menu"]) {

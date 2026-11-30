@@ -15,7 +15,7 @@ import { and, asc, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "../db";
 import { fornecedores, movimentacoes, produtos, retiradasSalao, usuarios } from "../db/schema";
-import { ErroNegocio } from "../erros";
+import { ErroNegocio, ErroPermissao } from "../erros";
 import { arred } from "@/domain/money";
 import { hoje, validarData } from "@/domain/datas";
 import { auditar } from "./auditoria";
@@ -654,4 +654,96 @@ export async function registrarUsoSalao(db: DB, ator: Ator, dados: z.input<typeo
     if (dup) return { retirada: dup, duplicada: true, unidades: 0 };
     throw e;
   }
+}
+
+export interface FiltroUsoSalao {
+  de?: string;
+  ate?: string;
+  produtoId?: number;
+  /** Só administradores. */
+  fornecedorId?: number;
+  categoriaId?: number;
+  /** Quem registrou a retirada (administradores; colaborador vê só as próprias). */
+  usuarioId?: number;
+}
+
+/**
+ * Histórico de retiradas para uso do salão (consumo interno): as feitas pela tela de venda,
+ * agrupadas por retirada, e as lançadas avulsas na tela Estoque. Colaborador vê só as suas e sem valores.
+ * Com filtro de produto/fornecedor/categoria, a retirada aparece se tiver ao menos um item que atenda.
+ */
+export async function listarUsoSalao(db: DB, ator: Ator, f: FiltroUsoSalao = {}) {
+  const admin = ehAdmin(ator);
+  if (!admin && f.fornecedorId) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
+  const conds: SQL[] = [eq(movimentacoes.tipo, "consumo_interno"), eq(movimentacoes.anulada, false)];
+  if (f.de) conds.push(gte(movimentacoes.dataEfetiva, f.de));
+  if (f.ate) conds.push(lte(movimentacoes.dataEfetiva, f.ate));
+  if (!admin) conds.push(eq(movimentacoes.usuarioId, ator.id));
+  else if (f.usuarioId) conds.push(eq(movimentacoes.usuarioId, f.usuarioId));
+  const linhas = await db
+    .select({
+      id: movimentacoes.id,
+      retiradaId: movimentacoes.retiradaId,
+      dataEfetiva: movimentacoes.dataEfetiva,
+      registradoEm: movimentacoes.registradoEm,
+      quantidade: movimentacoes.quantidade,
+      valorCents: sql<number>`(${movimentacoes.custoTotalCents} + ${movimentacoes.repasseTotalCents})::int`,
+      justificativa: movimentacoes.justificativa,
+      produtoId: movimentacoes.produtoId,
+      produto: produtos.nome,
+      categoriaId: produtos.categoriaId,
+      fornecedorId: movimentacoes.fornecedorId,
+      usuario: usuarios.nome,
+      observacao: retiradasSalao.observacao,
+    })
+    .from(movimentacoes)
+    .innerJoin(produtos, eq(produtos.id, movimentacoes.produtoId))
+    .innerJoin(usuarios, eq(usuarios.id, movimentacoes.usuarioId))
+    .leftJoin(retiradasSalao, eq(retiradasSalao.id, movimentacoes.retiradaId))
+    .where(and(...conds))
+    .orderBy(desc(movimentacoes.dataEfetiva), desc(movimentacoes.id));
+
+  const atende = (l: (typeof linhas)[number]) =>
+    (!f.produtoId || l.produtoId === f.produtoId) &&
+    (!f.fornecedorId || l.fornecedorId === f.fornecedorId) &&
+    (!f.categoriaId || l.categoriaId === f.categoriaId);
+  const filtraItens = !!(f.produtoId || f.fornecedorId || f.categoriaId);
+
+  const grupos = new Map<string, { chave: string; retiradaId: number | null; dataEfetiva: string; registradoEm: Date; usuario: string; observacao: string | null; origem: "venda" | "estoque"; itens: typeof linhas }>();
+  for (const l of linhas) {
+    const chave = l.retiradaId ? `r${l.retiradaId}` : `m${l.id}`;
+    const g = grupos.get(chave) ?? {
+      chave,
+      retiradaId: l.retiradaId,
+      dataEfetiva: l.dataEfetiva,
+      registradoEm: l.registradoEm,
+      usuario: l.usuario,
+      observacao: l.retiradaId ? l.observacao : l.justificativa,
+      origem: l.retiradaId ? ("venda" as const) : ("estoque" as const),
+      itens: [],
+    };
+    g.itens.push(l);
+    grupos.set(chave, g);
+  }
+  return [...grupos.values()]
+    .filter((g) => !filtraItens || g.itens.some(atende))
+    .map((g) => ({
+      chave: g.chave,
+      retiradaId: g.retiradaId,
+      dataEfetiva: g.dataEfetiva,
+      registradoEm: g.registradoEm,
+      usuario: g.usuario,
+      observacao: g.observacao,
+      origem: g.origem,
+      itens: g.itens
+        .sort((a, b) => a.id - b.id)
+        .map((i) => ({
+          produtoId: i.produtoId,
+          produto: i.produto,
+          quantidade: -i.quantidade,
+          corresponde: atende(i),
+          // valores (custo/repasse) só para administradores
+          ...(admin ? { valorCents: i.valorCents } : {}),
+        })),
+    }));
 }
