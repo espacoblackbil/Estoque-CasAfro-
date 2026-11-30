@@ -86,7 +86,7 @@ describe("M10 · histórico de uso do salão", () => {
     expect(tudo.length).toBe(3);
     const ana = tudo.find((g) => g.observacao === "Cliente Ana")!;
     expect(ana).toMatchObject({ origem: "venda", usuario: "Carla Colab" });
-    expect(ana.itens).toEqual([
+    expect(ana.itens).toMatchObject([
       { produtoId: oleo, produto: "Óleo", quantidade: 1, corresponde: true, valorCents: 3000 },
       { produtoId: gel, produto: "Gel baby hair", quantidade: 2, corresponde: true, valorCents: 3000 },
     ]);
@@ -136,5 +136,56 @@ describe("M10 · relatório PDF de uso do salão", () => {
     const { pdf, nome } = await obterPdf(c.db, c.admin, soGel.id);
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(nome).toBe(`casafro-uso_salao-produto-${gel}-2026-09-01_2026-09-30-v1.pdf`);
+  });
+});
+
+describe("M10 · cancelar e corrigir retiradas do salão", () => {
+  it("cancelar devolve ao estoque e tira custo/repasse; corrigir ajusta só o que mudou; nada é apagado", async () => {
+    const c = await novoCenario();
+    const { cancelarRetirada, corrigirRetirada, listarUsoSalao, registrarSaida } = await import("@/server/services/estoque");
+    const { listarAuditoria } = await import("@/server/services/auditoria");
+    const f = await salvarFornecedor(c.db, c.admin, { nome: "Floresça" });
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3000 })).id;
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: oleo, quantidade: 10 });
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10 });
+    const q = async (id: number) => (await c.db.select().from(produtos).where(eq(produtos.id, id)))[0].quantidade;
+
+    const r1 = await registrarUsoSalao(c.db, c.colab, { chaveIdempotencia: "cancelar-ret-0001", itens: [{ produtoId: oleo, quantidade: 2 }, { produtoId: gel, quantidade: 3 }] });
+    const dup = await registrarUsoSalao(c.db, c.colab, { chaveIdempotencia: "cancelar-ret-0002", itens: [{ produtoId: oleo, quantidade: 2 }, { produtoId: gel, quantidade: 3 }] });
+    expect([await q(oleo), await q(gel)]).toEqual([6, 4]);
+
+    // retirada duplicada: cancelar inteira
+    await expect(cancelarRetirada(c.db, c.colab, { retiradaId: dup.retirada.id }, "duplicada")).rejects.toThrow("permissão");
+    await expect(cancelarRetirada(c.db, c.admin, { retiradaId: dup.retirada.id }, "")).rejects.toThrow("Justificativa");
+    const cancel = await cancelarRetirada(c.db, c.admin, { retiradaId: dup.retirada.id }, "Retirada lançada em dobro");
+    expect(cancel.unidadesDevolvidas).toBe(5);
+    expect([await q(oleo), await q(gel)]).toEqual([8, 7]);
+    await expect(cancelarRetirada(c.db, c.admin, { retiradaId: dup.retirada.id }, "de novo")).rejects.toThrow("já cancelada");
+    let res = await apurarResultado(c.db, c.admin, { de: hoje(), ate: hoje() });
+    expect(res).toMatchObject({ consumoInternoUnidades: 5, consumoInternoCents: 6000 + 4500, repasseDevidoTotalCents: 6000 });
+    expect((await listarUsoSalao(c.db, c.admin)).map((g) => g.retiradaId)).toEqual([r1.retirada.id]);
+
+    // corrigir: óleo 2 → 1, gel 3 → 0 (tirar o item)
+    const [g1] = await listarUsoSalao(c.db, c.admin);
+    const movOleo = g1.itens.find((i) => i.produtoId === oleo)!.movId;
+    const movGel = g1.itens.find((i) => i.produtoId === gel)!.movId;
+    await expect(corrigirRetirada(c.db, c.admin, { retiradaId: r1.retirada.id }, { itens: [{ movId: movOleo, quantidade: 2 }], justificativa: "nada" })).rejects.toThrow("Nenhuma");
+    await corrigirRetirada(c.db, c.admin, { retiradaId: r1.retirada.id }, { itens: [{ movId: movOleo, quantidade: 1 }, { movId: movGel, quantidade: 0 }], justificativa: "Usou só 1 óleo; gel não foi usado" });
+    expect([await q(oleo), await q(gel)]).toEqual([9, 10]);
+    const [corrigida] = await listarUsoSalao(c.db, c.admin);
+    expect(corrigida.retiradaId).toBe(r1.retirada.id); // continua na mesma retirada
+    expect(corrigida.itens.map((i) => [i.produto, i.quantidade])).toEqual([["Óleo", 1]]);
+    res = await apurarResultado(c.db, c.admin, { de: hoje(), ate: hoje() });
+    expect(res).toMatchObject({ consumoInternoUnidades: 1, consumoInternoCents: 3000, repasseDevidoTotalCents: 3000 });
+
+    // consumo avulso lançado no Estoque também pode ser cancelado pelo histórico
+    const avulso = await registrarSaida(c.db, c.admin, { produtoId: gel, tipo: "consumo_interno", quantidade: 2 });
+    await cancelarRetirada(c.db, c.admin, { movId: avulso.id }, "Lançado por engano");
+    expect(await q(gel)).toBe(10);
+
+    const log = await listarAuditoria(c.db, c.admin, { entidade: "retirada" });
+    expect(log.map((l) => l.acao)).toEqual(expect.arrayContaining(["cancelar_retirada", "corrigir_retirada"]));
+    expect(await verificarConsistencia(c.db)).toEqual([]);
   });
 });

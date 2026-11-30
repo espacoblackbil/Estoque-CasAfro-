@@ -47,3 +47,33 @@ describe("M11 · histórico de vendas com produtos e filtros", () => {
     await expect(listarVendas(c.db, c.colab, { fornecedorId: floresca })).rejects.toThrow("restrito");
   });
 });
+
+describe("M11 · relatório PDF de vendas com filtros", () => {
+  it("filtra por colaborador e por produto; totais batem com o histórico", async () => {
+    const c = await novoCenario();
+    const { emitirRelatorio, listarEmissoes, obterPdf } = await import("@/server/services/relatorios");
+    const { devolverVenda } = await import("@/server/services/vendas");
+    const { vendaItens } = await import("@/server/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3000, custoCents: 1000 })).id;
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "proprio", precoVendaCents: 5000, custoCents: 2000 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 20, dataEfetiva: "2026-09-01" });
+    await registrarEntrada(c.db, c.admin, { produtoId: oleo, quantidade: 20, dataEfetiva: "2026-09-01" });
+    const v1 = (await registrarVenda(c.db, c.admin, { chaveIdempotencia: "rel-vendas-0001", colaboradorId: c.colab.id, dataEfetiva: "2026-09-05", itens: [{ produtoId: gel, quantidade: 2 }, { produtoId: oleo, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 11000 }] })).venda;
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "rel-vendas-0002", colaboradorId: c.colab2.id, dataEfetiva: "2026-09-06", itens: [{ produtoId: gel, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 3000 }] });
+    const [itGel] = await c.db.select().from(vendaItens).where(eq(vendaItens.vendaId, v1.id)).orderBy(vendaItens.id);
+    await devolverVenda(c.db, c.admin, v1.id, { itens: [{ vendaItemId: itGel.id, quantidade: 1 }], dataEfetiva: "2026-09-07", justificativa: "Troca" });
+    const SET = { de: "2026-09-01", ate: "2026-09-30" };
+
+    const geral = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET });
+    expect((geral.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 3000 + 5000 + 3000 });
+    const carla = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { colaboradorId: c.colab.id } });
+    expect(carla.emissao.filtro).toBe(`colaborador:${c.colab.id}`);
+    expect((carla.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 2, liquidoCents: 8000 });
+    const gelBia = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { produtoId: gel, colaboradorId: c.colab2.id } });
+    expect((gelBia.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000 });
+    expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === gelBia.emissao.id)?.escopo).toBe("Produto: Gel · Colaborador: Bia Colab");
+    await expect(emitirRelatorio(c.db, c.colab, { tipo: "vendas", periodo: SET })).rejects.toThrow("permissão");
+    expect((await obterPdf(c.db, c.admin, carla.emissao.id)).nome).toBe(`casafro-vendas-colaborador-${c.colab.id}-2026-09-01_2026-09-30-v1.pdf`);
+  });
+});

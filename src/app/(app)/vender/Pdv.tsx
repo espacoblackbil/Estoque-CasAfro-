@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { ProdutoPublico } from "@/server/services/cadastros";
 import { formatarBRL as R, parseBRL, parsePercentual } from "@/domain/money";
 import { acaoRegistrarUsoSalao, acaoRegistrarVenda, type RespostaUsoSalao, type RespostaVenda } from "./acoes";
@@ -24,7 +25,7 @@ const centavos = (t: string) => {
 };
 const novaChave = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<number, "proprio" | "consignado">; vendedores: { id: number; nome: string }[]; admin: boolean; atorId: number; hoje: string }) {
+export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<number, "proprio" | "consignado">; retiradasHoje?: { chave: string; quem: string; quando: string; itens: string; observacao: string }[]; vendedores: { id: number; nome: string }[]; admin: boolean; atorId: number; hoje: string }) {
   const { produtos, vendedores, admin } = props;
   const [busca, setBusca] = useState("");
   const [linhas, setLinhas] = useState<Linha[]>([]);
@@ -44,6 +45,7 @@ export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<nu
   const [observacao, setObservacao] = useState("");
   const [respostaSalao, setRespostaSalao] = useState<RespostaUsoSalao | null>(null);
   const salao = modo === "salao";
+  const router = useRouter();
 
   const filtrados = useMemo(() => {
     const t = busca.trim().toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{M}/gu, "");
@@ -92,7 +94,10 @@ export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<nu
         dataEfetiva: admin ? data : undefined,
       });
       setRespostaSalao(r);
-      if (r.ok) limpar();
+      if (r.ok) {
+        limpar();
+        router.refresh(); // atualiza "Já retirado hoje" e o estoque mostrado
+      }
     });
   }
 
@@ -163,6 +168,21 @@ export function Pdv(props: { produtos: ProdutoPublico[]; modalidades?: Record<nu
         <button type="button" role="tab" aria-selected={!salao} className={!salao ? "ativo" : ""} onClick={() => setModo("venda")}>🛒 Venda</button>
         <button type="button" role="tab" aria-selected={salao} className={salao ? "ativo" : ""} onClick={() => setModo("salao")}>✂ Uso do salão</button>
       </div>
+      {salao && (props.retiradasHoje?.length ?? 0) > 0 && (
+        <section className="cartao" style={{ borderColor: "var(--amarelo)" }}>
+          <h2 style={{ marginBottom: 6 }}>Já retirado hoje{admin ? "" : " por você"}</h2>
+          <p className="suave" style={{ fontSize: "0.82rem", marginTop: 0 }}>Confira antes de registrar, para não lançar a mesma retirada duas vezes.</p>
+          <ul className="lista" style={{ fontSize: "0.9rem" }}>
+            {props.retiradasHoje!.map((r) => (
+              <li key={r.chave} style={{ display: "block" }}>
+                <strong>{r.itens}</strong>
+                <div className="suave" style={{ fontSize: "0.8rem" }}>{r.quem} · {r.quando}{r.observacao ? ` · ${r.observacao}` : ""}</div>
+              </li>
+            ))}
+          </ul>
+          <Link href="/vendas?tipo=salao" style={{ fontSize: "0.88rem" }}>{admin ? "Ver, corrigir ou cancelar retiradas ›" : "Ver minhas retiradas ›"}</Link>
+        </section>
+      )}
       <section className="cartao">
         <p className="suave" style={{ fontSize: "0.85rem", marginTop: 0 }}>
           {salao

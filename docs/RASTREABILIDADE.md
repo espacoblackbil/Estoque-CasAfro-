@@ -45,6 +45,8 @@ O roteiro `scripts/e2e.cjs` repete os fluxos principais no navegador (celular), 
 | A2 | Reposição e lucro por fornecedor/categoria/produto, só principal | `services/reposicao.ts`, `src/app/(app)/reposicao`, resumo no Painel | `m9` — reposição (valores conferidos à mão, exclusividade do principal); `scripts/e2e.cjs` |
 | A3 | Vários produtos por venda, quantidade no próprio cartão | `src/app/(app)/vender/Pdv.tsx` | `m4` (venda multi-itens); `scripts/e2e.cjs` |
 | A4 | Retirada para uso do salão pela tela de venda (admins e colaboradores) | `estoque.registrarUsoSalao`, modo "Uso do salão" no PDV | `m10` — uso do salão (idempotência, permissões, tudo-ou-nada); `scripts/e2e.cjs` |
+| — | Cancelar e corrigir retiradas do salão; aviso "já retirado hoje" | `estoque.cancelarRetirada`, `corrigirRetirada`; histórico em Vendas; PDV | `m10` — cancelar e corrigir; `scripts/e2e.cjs` |
+| — | Relatório PDF de vendas com filtro por colaborador, produto, categoria e fornecedor | `relatorios.dadosVendas` | `m11` — relatório PDF de vendas; `scripts/e2e.cjs` |
 | — | Relatório PDF de uso do salão (filtros; incluído no fechamento) | `relatorios.dadosUsoSalao`, `emitirRelatorio` tipo `uso_salao` | `m10` — relatório PDF; `m8` — fechamento; `scripts/e2e.cjs` |
 | — | Histórico de uso do salão (aba em Vendas) com os mesmos filtros; colaborador vê só as suas, sem valores | `estoque.listarUsoSalao` | `m10` — histórico; `scripts/e2e.cjs` |
 | — | Histórico de vendas com produtos e filtros por produto, fornecedor, categoria, colaborador e datas | `vendas.listarVendas` (`FiltroVendas`), `src/app/(app)/vendas` | `m11` — filtros (colaborador sem filtro de fornecedor); `scripts/e2e.cjs` |

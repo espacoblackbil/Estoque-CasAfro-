@@ -27,6 +27,22 @@ async function acaoFechamento(fd: FormData) {
   });
 }
 
+async function acaoVendas(fd: FormData) {
+  "use server";
+  const ator = await exigirSessaoAdmin();
+  const db = await getDb();
+  await executarAcao(() => emitirRelatorio(db, ator, {
+    tipo: "vendas",
+    periodo: periodoDoForm(fd),
+    filtroVendas: {
+      colaboradorId: inteiroOpcional(fd, "vColaborador"),
+      produtoId: inteiroOpcional(fd, "vProduto"),
+      categoriaId: inteiroOpcional(fd, "vCategoria"),
+      fornecedorId: inteiroOpcional(fd, "vFornecedor"),
+    },
+  }), "/relatorios", (r) => r.nova ? "Relatório de vendas emitido. Toque em PDF na lista abaixo." : "Nada mudou desde a última emissão; a versão existente foi mantida.");
+}
+
 async function acaoUsoSalao(fd: FormData) {
   "use server";
   const ator = await exigirSessaoAdmin();
@@ -100,6 +116,21 @@ export default async function Relatorios({ searchParams }: { searchParams: Busca
           <button className="btn primario">Gerar fechamento</button>
         </form>
       </section>
+      <section className="cartao">
+        <h2>Relatório de vendas</h2>
+        <p className="suave">Vendas do período com resumo por colaborador e por produto, e cada venda detalhada. Filtros opcionais.</p>
+        <form action={acaoVendas}>
+          <SeletorPeriodo />
+          <div className="linha-campos">
+            <div className="campo"><label>Colaborador</label><select name="vColaborador"><option value="">Todos</option>{pessoas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
+            <div className="campo"><label>Produto</label><select name="vProduto"><option value="">Todos</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
+            <div className="campo"><label>Categoria</label><select name="vCategoria"><option value="">Todas</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></div>
+            <div className="campo"><label>Fornecedor</label><select name="vFornecedor"><option value="">Todos</option>{fornecedores.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></div>
+          </div>
+          <button className="btn primario">Gerar PDF de vendas</button>
+        </form>
+      </section>
+
       <section className="cartao">
         <h2>Relatório de uso do salão</h2>
         <p className="suave">Produtos retirados para uso no salão no período: por produto, por quem retirou e cada retirada, com o valor a custo/repasse. Filtros opcionais.</p>

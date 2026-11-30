@@ -738,6 +738,7 @@ export async function listarUsoSalao(db: DB, ator: Ator, f: FiltroUsoSalao = {})
       itens: g.itens
         .sort((a, b) => a.id - b.id)
         .map((i) => ({
+          movId: i.id,
           produtoId: i.produtoId,
           produto: i.produto,
           quantidade: -i.quantidade,
@@ -746,4 +747,92 @@ export async function listarUsoSalao(db: DB, ator: Ator, f: FiltroUsoSalao = {})
           ...(admin ? { valorCents: i.valorCents } : {}),
         })),
     }));
+}
+
+// ───────────────────────────── Correção de retiradas do salão ─────────────────────────────
+
+const esquemaCorrecaoRetirada = z.object({
+  /** Quantidade correta de cada movimentação da retirada (0 = tirar o item). */
+  itens: z.array(z.object({ movId: z.number().int().positive(), quantidade: z.number().int().min(0, "Quantidade inválida") })).min(1),
+  justificativa: z.string().trim().min(3, "Justificativa obrigatória").max(500),
+});
+
+async function movimentosDaRetirada(tx: DB, ref: { retiradaId?: number; movId?: number }) {
+  const conds: SQL[] = [eq(movimentacoes.tipo, "consumo_interno"), eq(movimentacoes.anulada, false)];
+  if (ref.retiradaId) conds.push(eq(movimentacoes.retiradaId, ref.retiradaId));
+  else if (ref.movId) conds.push(eq(movimentacoes.id, ref.movId));
+  else throw new ErroNegocio("Retirada não informada.");
+  const movs = await tx.select().from(movimentacoes).where(and(...conds)).orderBy(asc(movimentacoes.id));
+  if (!movs.length) throw new ErroNegocio("Retirada não encontrada ou já cancelada.");
+  return movs;
+}
+
+/**
+ * Cancela uma retirada para uso do salão inteira (ou um consumo avulso lançado no Estoque):
+ * anula todas as movimentações, devolvendo as unidades ao estoque e retirando custo/repasse do financeiro.
+ * Nada é apagado; fica na auditoria. Somente administradores.
+ */
+export async function cancelarRetirada(db: DB, ator: Ator, ref: { retiradaId?: number; movId?: number }, justificativa: string) {
+  exigirAdmin(ator);
+  if (!justificativa?.trim() || justificativa.trim().length < 3) throw new ErroNegocio("Justificativa obrigatória para cancelar.");
+  return db.transaction(async (tx) => {
+    const movs = await movimentosDaRetirada(tx, ref);
+    for (const m of movs) await anularDentro(tx, ator, m.id, justificativa);
+    await auditar(tx, ator, {
+      acao: "cancelar_retirada",
+      entidade: "retirada",
+      entidadeId: ref.retiradaId ?? `mov-${ref.movId}`,
+      antes: movs.map((m) => ({ movId: m.id, produtoId: m.produtoId, quantidade: -m.quantidade })),
+      depois: { cancelada: true },
+      justificativa,
+      dataEfetiva: movs[0].dataEfetiva,
+    });
+    return { unidadesDevolvidas: movs.reduce((a, m) => a - m.quantidade, 0) };
+  });
+}
+
+/**
+ * Corrige as quantidades de uma retirada: cada item alterado é anulado e relançado com a quantidade certa,
+ * na mesma data e na mesma retirada (vinculados por corrige_id/substituida_por). Quantidade 0 tira o item.
+ */
+export async function corrigirRetirada(db: DB, ator: Ator, ref: { retiradaId?: number; movId?: number }, dados: z.input<typeof esquemaCorrecaoRetirada>) {
+  exigirAdmin(ator);
+  const v = esquemaCorrecaoRetirada.parse(dados);
+  return db.transaction(async (tx) => {
+    const movs = await movimentosDaRetirada(tx, ref);
+    const mudancas = [];
+    for (const item of v.itens) {
+      const m = movs.find((x) => x.id === item.movId);
+      if (!m) throw new ErroNegocio("Item não pertence a esta retirada.");
+      const atual = -m.quantidade;
+      if (item.quantidade === atual) continue;
+      const { produto } = await anularDentro(tx, ator, m.id, v.justificativa);
+      if (item.quantidade > 0) {
+        const r = await lancarSaida(tx, ator, produto, {
+          tipo: "consumo_interno",
+          qtd: item.quantidade,
+          data: m.dataEfetiva,
+          efeito: "repasse_ou_despesa",
+          justificativa: m.justificativa,
+          custoUnitarioCents: m.modalidade === "proprio" ? m.custoUnitarioCents : undefined,
+          repasseUnitarioCents: m.modalidade === "consignado" ? m.repasseUnitarioCents : undefined,
+          retiradaId: m.retiradaId ?? undefined,
+          corrigeId: m.id,
+        });
+        await tx.update(movimentacoes).set({ substituidaPor: r.mov.id }).where(eq(movimentacoes.id, m.id));
+      }
+      mudancas.push({ movId: m.id, produtoId: m.produtoId, antes: atual, depois: item.quantidade });
+    }
+    if (!mudancas.length) throw new ErroNegocio("Nenhuma quantidade foi alterada.");
+    await auditar(tx, ator, {
+      acao: "corrigir_retirada",
+      entidade: "retirada",
+      entidadeId: ref.retiradaId ?? `mov-${ref.movId}`,
+      antes: mudancas.map((x) => ({ movId: x.movId, produtoId: x.produtoId, quantidade: x.antes })),
+      depois: mudancas.map((x) => ({ movId: x.movId, produtoId: x.produtoId, quantidade: x.depois })),
+      justificativa: v.justificativa,
+      dataEfetiva: movs[0].dataEfetiva,
+    });
+    return { mudancas };
+  });
 }

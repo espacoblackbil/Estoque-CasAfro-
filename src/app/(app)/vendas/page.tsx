@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { getDb } from "@/server/db";
-import { exigirSessao, mensagemDeErro } from "@/server/sessao";
+import { executarAcao, exigirSessao, exigirSessaoAdmin, mensagemDeErro } from "@/server/sessao";
 import { listarVendas } from "@/server/services/vendas";
-import { listarUsoSalao } from "@/server/services/estoque";
+import { cancelarRetirada, corrigirRetirada, listarUsoSalao } from "@/server/services/estoque";
 import { listarVendedores } from "@/server/services/usuarios";
 import { listarCategorias, listarFornecedores, listarProdutosPublico } from "@/server/services/cadastros";
 import { ehAdmin } from "@/server/services/permissoes";
@@ -11,6 +11,35 @@ import { formatarData, formatarDataHora, hoje, intervaloDoMes } from "@/domain/d
 import { Mensagens, lerParams, type BuscaParams } from "@/components/Mensagens";
 
 const SITUACAO: Record<string, [string, string]> = { ativa: ["Ativa", "verde"], cancelada: ["Cancelada", "rosa"], devolvida_parcial: ["Devolução parcial", "amarelo"] };
+function refRetirada(fd: FormData) {
+  const r = Number(fd.get("retiradaId") || 0);
+  const m = Number(fd.get("movId") || 0);
+  return r ? { retiradaId: r } : { movId: m };
+}
+const voltarPara = (fd: FormData) => {
+  const v = String(fd.get("voltar") ?? "");
+  return v.startsWith("/vendas") ? v : "/vendas?tipo=salao";
+};
+
+async function acaoCancelarRetirada(fd: FormData) {
+  "use server";
+  const ator = await exigirSessaoAdmin();
+  const db = await getDb();
+  await executarAcao(() => cancelarRetirada(db, ator, refRetirada(fd), String(fd.get("justificativa") ?? "")), voltarPara(fd),
+    (r) => `Retirada cancelada: ${r.unidadesDevolvidas} unidade(s) voltaram ao estoque.`);
+}
+
+async function acaoCorrigirRetirada(fd: FormData) {
+  "use server";
+  const ator = await exigirSessaoAdmin();
+  const db = await getDb();
+  const itens = [...fd.entries()]
+    .filter(([k]) => k.startsWith("q_"))
+    .map(([k, v]) => ({ movId: Number(k.slice(2)), quantidade: Number(String(v).trim() || "0") }));
+  await executarAcao(() => corrigirRetirada(db, ator, refRetirada(fd), { itens, justificativa: String(fd.get("justificativa") ?? "") }), voltarPara(fd),
+    "Retirada corrigida. O estoque foi ajustado.");
+}
+
 /** Mantém os filtros ao trocar de aba. */
 function qsFiltros(f: { de: string; ate: string; colaboradorId?: number; produtoId?: number; fornecedorId?: number; categoriaId?: number }, tipo: string) {
   const q = new URLSearchParams({ de: f.de, ate: f.ate });
@@ -157,6 +186,30 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
                     </li>
                   ))}
                 </ul>
+                {admin && (
+                  <details style={{ marginTop: 8, marginBottom: 0 }}>
+                    <summary>Corrigir ou cancelar</summary>
+                    <form action={acaoCorrigirRetirada}>
+                      <input type="hidden" name={r.retiradaId ? "retiradaId" : "movId"} value={r.retiradaId ?? r.itens[0].movId} />
+                      <input type="hidden" name="voltar" value={`/vendas?${qsFiltros(filtro, "salao")}`} />
+                      <p className="suave" style={{ fontSize: "0.82rem", marginTop: 0 }}>Ajuste a quantidade usada de cada produto. Use 0 para tirar o item. A diferença volta para o estoque.</p>
+                      {r.itens.map((i) => (
+                        <div className="acoes" key={i.movId} style={{ justifyContent: "space-between", flexWrap: "nowrap", marginBottom: 6 }}>
+                          <label style={{ margin: 0, fontWeight: 500 }}>{i.produto}</label>
+                          <input name={`q_${i.movId}`} type="number" min={0} inputMode="numeric" defaultValue={i.quantidade} style={{ width: 90 }} aria-label={`Quantidade de ${i.produto}`} />
+                        </div>
+                      ))}
+                      <input name="justificativa" placeholder="Motivo da correção" required minLength={3} />
+                      <button className="btn" style={{ marginTop: 8 }}>Salvar correção</button>
+                    </form>
+                    <form action={acaoCancelarRetirada} style={{ marginTop: 14, borderTop: "1px solid var(--linha)", paddingTop: 12 }}>
+                      <input type="hidden" name={r.retiradaId ? "retiradaId" : "movId"} value={r.retiradaId ?? r.itens[0].movId} />
+                      <input type="hidden" name="voltar" value={`/vendas?${qsFiltros(filtro, "salao")}`} />
+                      <input name="justificativa" placeholder="Motivo do cancelamento (ex.: lançada em dobro)" required minLength={3} />
+                      <button className="btn perigo" style={{ marginTop: 8 }}>Cancelar retirada inteira (tudo volta ao estoque)</button>
+                    </form>
+                  </details>
+                )}
               </li>
             ))}
             {retiradas.length === 0 && <li className="suave">Nenhuma retirada para o salão com esses filtros.</li>}

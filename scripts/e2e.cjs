@@ -239,6 +239,16 @@ const OUT = process.argv[2];
   assert.equal(pdfUso.status(), 200);
   etapa("relatório PDF de uso do salão filtrado por produto");
 
+  // ── Relatório de vendas filtrado por colaborador ──
+  const formVendas = page.locator("form:has(button:has-text('Gerar PDF de vendas'))");
+  await formVendas.locator("select[name=vColaborador]").selectOption({ label: "Carla Colab" });
+  await formVendas.locator("button:has-text('Gerar PDF de vendas')").click();
+  await resultado("relatório de vendas");
+  const linhaVendas = page.locator("tr", { hasText: "Relatório de vendas" }).first();
+  assert.match(await linhaVendas.textContent(), /Colaborador: Carla Colab/);
+  assert.equal((await page.request.get(B + (await linhaVendas.locator("a:has-text('PDF')").getAttribute("href")))).status(), 200);
+  etapa("relatório PDF de vendas filtrado por colaborador");
+
   // ── Reposição e lucro (administradora principal) ──
   await page.goto(B + "/reposicao?mes=2026-09&por=produto");
   const rep = nbsp(await page.textContent("main"));
@@ -280,6 +290,12 @@ const OUT = process.argv[2];
   await page.waitForSelector(".aviso.atencao");
   assert.match(nbsp(await page.textContent(".aviso.atencao")), /1 unidade\(s\) retirada\(s\) para o salão/);
   etapa("histórico de uso do salão com filtro por produto (sem valores para a colaboradora)");
+  assert.equal(await page.locator("summary:has-text('Corrigir ou cancelar')").count(), 0); // colaboradora não corrige
+  // "Já retirado hoje" aparece no modo Uso do salão da tela de venda
+  await page.goto(B + "/vender");
+  await page.click("button[role=tab]:has-text('Uso do salão')");
+  assert.match(nbsp(await page.textContent("main")), /Já retirado hoje por você[\s\S]*2× Máscara Nutritiva 500g/);
+  etapa("tela de venda mostra o que já foi retirado hoje");
 
   await page.goto(B + "/produtos");
   assert.doesNotMatch(await page.content(), /repasse|custo/i);
@@ -301,6 +317,19 @@ const OUT = process.argv[2];
   await page.waitForSelector(".aviso.erro");
   assert.match(await page.textContent(".aviso.erro"), /Muitas tentativas/);
   etapa("login bloqueado após 5 senhas erradas");
+
+  // ── Administradora cancela a retirada da colaboradora (lançada em dobro) ──
+  await entrar("dona", "senha123");
+  await page.waitForSelector("text=Painel");
+  await page.goto(B + "/vendas?tipo=salao");
+  const cartaoRetirada = page.locator(".lista > li", { hasText: "Hidratação da cliente Ana" });
+  await cartaoRetirada.locator("summary:has-text('Corrigir ou cancelar')").click();
+  await cartaoRetirada.locator("input[placeholder^='Motivo do cancelamento']").fill("Retirada lançada em dobro");
+  await cartaoRetirada.locator("button:has-text('Cancelar retirada inteira')").click();
+  await page.waitForSelector(".aviso.ok");
+  assert.match(await page.textContent(".aviso.ok"), /3 unidade\(s\) voltaram ao estoque/);
+  assert.doesNotMatch(nbsp(await page.textContent("main")), /Hidratação da cliente Ana/);
+  etapa("administradora cancela retirada do salão e o estoque volta");
 
   assert.deepEqual(errosJs, [], "erros de JavaScript na página");
   console.log("\nE2E concluído sem erros.");

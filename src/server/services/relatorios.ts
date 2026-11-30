@@ -29,8 +29,10 @@ import {
 } from "./financeiro";
 import { exigirAdmin, type Ator } from "./permissoes";
 import { listarUsoSalao, type FiltroUsoSalao } from "./estoque";
+import { listarVendas } from "./vendas";
+import { arred } from "@/domain/money";
 
-export type TipoRelatorio = "geral" | "fornecedor" | "colaborador" | "comissoes" | "uso_salao";
+export type TipoRelatorio = "geral" | "fornecedor" | "colaborador" | "comissoes" | "uso_salao" | "vendas";
 export type TipoEmissao = TipoRelatorio | "inventario";
 
 const R = formatarBRL;
@@ -220,8 +222,9 @@ export async function dadosComissoes(db: DB, ator: Ator, p: Periodo) {
   };
 }
 
-async function montarDados(db: DB, ator: Ator, tipo: TipoRelatorio, escopoId: number, p: Periodo, filtro: FiltroUsoSalao = {}) {
+async function montarDados(db: DB, ator: Ator, tipo: TipoRelatorio, escopoId: number, p: Periodo, filtro: FiltroUsoSalao = {}, filtroVendas: FiltroRelatorioVendas = {}) {
   switch (tipo) {
+    case "vendas": return dadosVendas(db, ator, p, filtroVendas);
     case "uso_salao": return dadosUsoSalao(db, ator, p, filtro);
     case "geral": return dadosGeral(db, ator, p);
     case "fornecedor": return dadosFornecedor(db, ator, escopoId, p);
@@ -464,6 +467,7 @@ function blocosComissoes(d: Awaited<ReturnType<typeof dadosComissoes>>): Bloco[]
 }
 
 const TITULOS: Record<TipoEmissao, string> = {
+  vendas: "Relatório de vendas",
   uso_salao: "Relatório de uso do salão",
   inventario: "Relatório de inventário",
   geral: "Relatório geral",
@@ -492,6 +496,7 @@ const ROTULO_CAMPO: Record<string, string> = {
   estornosCents: "Estornos", ajustesNegativosCents: "Ajustes negativos", pagoCents: "Pago", saldoPendenteCents: "Saldo pendente",
   geradoCents: "Comissões geradas",
   retiradas: "Retiradas", unidades: "Unidades", valorCents: "Valor a custo/repasse",
+  vendas: "Vendas", liquidoCents: "Valor líquido vendido",
 };
 
 function fmtCampo(campo: string, v: number) {
@@ -501,7 +506,7 @@ function fmtCampo(campo: string, v: number) {
 export async function emitirRelatorio(
   db: DB,
   ator: Ator,
-  args: { tipo: TipoRelatorio; escopoId?: number; periodo: Periodo; filtroUsoSalao?: FiltroUsoSalao },
+  args: { tipo: TipoRelatorio; escopoId?: number; periodo: Periodo; filtroUsoSalao?: FiltroUsoSalao; filtroVendas?: FiltroRelatorioVendas },
 ) {
   exigirAdmin(ator);
   const p = validarPeriodo(args.periodo);
@@ -509,8 +514,9 @@ export async function emitirRelatorio(
   if ((args.tipo === "fornecedor" || args.tipo === "colaborador") && !escopoId) throw new ErroNegocio("Selecione o fornecedor/colaborador.");
 
   const fUso = args.tipo === "uso_salao" ? (args.filtroUsoSalao ?? {}) : {};
-  const filtro = args.tipo === "uso_salao" ? filtroUsoSalaoTexto(fUso) : "";
-  const dados = await montarDados(db, ator, args.tipo, escopoId, p, fUso);
+  const fVendas = args.tipo === "vendas" ? (args.filtroVendas ?? {}) : {};
+  const filtro = args.tipo === "uso_salao" ? filtroUsoSalaoTexto(fUso) : args.tipo === "vendas" ? filtroVendasTexto(fVendas) : "";
+  const dados = await montarDados(db, ator, args.tipo, escopoId, p, fUso, fVendas);
   const hash = hashDados(dados);
 
   return db.transaction(async (tx) => {
@@ -548,12 +554,14 @@ export async function emitirRelatorio(
       args.tipo === "fornecedor" ? (dados as Awaited<ReturnType<typeof dadosFornecedor>>).fornecedor.nome
       : args.tipo === "colaborador" ? (dados as Awaited<ReturnType<typeof dadosColaborador>>).colaborador.nome
       : args.tipo === "uso_salao" ? (dados as Awaited<ReturnType<typeof dadosUsoSalao>>).escopo
+      : args.tipo === "vendas" ? (dados as Awaited<ReturnType<typeof dadosVendas>>).escopo
       : undefined;
     const blocos: Bloco[] =
       args.tipo === "geral" ? blocosGeral(dados as Awaited<ReturnType<typeof dadosGeral>>)
       : args.tipo === "fornecedor" ? blocosFornecedor(dados as Awaited<ReturnType<typeof dadosFornecedor>>)
       : args.tipo === "colaborador" ? blocosColaborador(dados as Awaited<ReturnType<typeof dadosColaborador>>)
       : args.tipo === "uso_salao" ? blocosUsoSalao(dados as Awaited<ReturnType<typeof dadosUsoSalao>>)
+      : args.tipo === "vendas" ? blocosVendas(dados as Awaited<ReturnType<typeof dadosVendas>>)
       : blocosComissoes(dados as Awaited<ReturnType<typeof dadosComissoes>>);
     if (alteracoes) {
       blocos.push({
@@ -678,6 +686,7 @@ export async function listarEmissoes(db: DB, ator: Ator, filtro: { de?: string; 
       : l.tipo === "colaborador" ? pess.find((u) => u.id === l.escopoId)?.nome
       : l.tipo === "inventario" ? escopoInventario(l.filtro)
       : l.tipo === "uso_salao" ? descreverFiltroUsoSalao(l.filtro, { fornecedores: forn, pessoas: pess, produtos: prods, categorias: cats })
+      : l.tipo === "vendas" ? descreverFiltroVendas(l.filtro, { fornecedores: forn, pessoas: pess, produtos: prods, categorias: cats })
       : null,
   }));
 }
@@ -686,7 +695,7 @@ export async function obterPdf(db: DB, ator: Ator, id: number) {
   exigirAdmin(ator);
   const [e] = await db.select().from(relatorioEmissoes).where(eq(relatorioEmissoes.id, id));
   if (!e) throw new ErroNegocio("Relatório não encontrado.");
-  const sufixo = e.tipo === "uso_salao" ? `${e.filtro ? `-${e.filtro.replace(/[:;]/g, "-")}` : ""}-${e.inicio}_${e.fim}` : e.tipo === "inventario" ? `${e.filtro ? `-${e.filtro.replace(":", "-")}` : ""}-${e.inicio}` : `${e.escopoId ? `-${e.escopoId}` : ""}-${e.inicio}_${e.fim}`;
+  const sufixo = e.tipo === "uso_salao" || e.tipo === "vendas" ? `${e.filtro ? `-${e.filtro.replace(/[:;]/g, "-")}` : ""}-${e.inicio}_${e.fim}` : e.tipo === "inventario" ? `${e.filtro ? `-${e.filtro.replace(":", "-")}` : ""}-${e.inicio}` : `${e.escopoId ? `-${e.escopoId}` : ""}-${e.inicio}_${e.fim}`;
   const nome = `casafro-${e.tipo}${sufixo}-v${e.versao}${e.retificado ? "-retificado" : ""}.pdf`;
   return { nome, pdf: Buffer.from(e.pdfBase64, "base64") };
 }
@@ -971,6 +980,131 @@ function blocosUsoSalao(d: Awaited<ReturnType<typeof dadosUsoSalao>>): Bloco[] {
       tipo: "paragrafo",
       suave: true,
       texto: "Valor: próprios pelo custo médio na data da retirada; consignados pelo repasse devido ao fornecedor. \"Estoque\" indica consumo lançado diretamente na tela Estoque.",
+    },
+  ];
+}
+
+// ───────────────────────────── Vendas (lista filtrável) ─────────────────────────────
+
+export interface FiltroRelatorioVendas { produtoId?: number; categoriaId?: number; fornecedorId?: number; colaboradorId?: number }
+const CHAVES_FILTRO_VENDAS = [["produto", "produtoId"], ["categoria", "categoriaId"], ["fornecedor", "fornecedorId"], ["colaborador", "colaboradorId"]] as const;
+
+export function filtroVendasTexto(f: FiltroRelatorioVendas): string {
+  return CHAVES_FILTRO_VENDAS.filter(([, campo]) => f[campo]).map(([k, campo]) => `${k}:${f[campo]}`).join(";");
+}
+
+function descreverFiltroVendas(
+  texto: string,
+  nomes: { fornecedores: { id: number; nome: string }[]; pessoas: { id: number; nome: string }[]; produtos: { id: number; nome: string }[]; categorias: { id: number; nome: string }[] },
+) {
+  if (!texto) return "Geral (todas as vendas)";
+  return texto.split(";").map((parte) => {
+    const [k, id] = parte.split(":");
+    const n = Number(id);
+    if (k === "produto") return `Produto: ${nomes.produtos.find((x) => x.id === n)?.nome ?? id}`;
+    if (k === "fornecedor") return `Fornecedor: ${nomes.fornecedores.find((x) => x.id === n)?.nome ?? id}`;
+    if (k === "colaborador") return `Colaborador: ${nomes.pessoas.find((x) => x.id === n)?.nome ?? id}`;
+    return `Categoria: ${nomes.categorias.find((x) => x.id === n)?.nome ?? id}`;
+  }).join(" · ");
+}
+
+/** Vendas do período com os mesmos filtros do histórico (valores já sem devoluções). */
+export async function dadosVendas(db: DB, ator: Ator, p: Periodo, f: FiltroRelatorioVendas = {}) {
+  exigirAdmin(ator);
+  const lista = await listarVendas(db, ator, { ...f, de: p.de, ate: p.ate, limite: 100000 });
+  const filtraItens = !!(f.produtoId || f.categoriaId || f.fornecedorId);
+  const liquidoAtual = (i: { liquidoCents: number; quantidade: number; qtdDevolvida: number }) => i.liquidoCents - arred(i.liquidoCents * i.qtdDevolvida, i.quantidade);
+  const linhas = [...lista].reverse().map((v) => {
+    const itens = v.itens.filter((i) => !filtraItens || i.corresponde);
+    return {
+      venda: v.id,
+      data: v.dataEfetiva,
+      colaborador: v.colaborador,
+      cliente: v.cliente ?? "",
+      situacao: v.situacao,
+      produtos: itens.map((i) => `${i.quantidade - i.qtdDevolvida}× ${i.produto}`).join(", "),
+      unidades: itens.reduce((a, i) => a + i.quantidade - i.qtdDevolvida, 0),
+      liquidoCents: itens.reduce((a, i) => a + liquidoAtual(i), 0),
+    };
+  });
+  const porProduto = new Map<string, { nome: string; unidades: number; liquidoCents: number }>();
+  for (const v of lista) for (const i of v.itens) {
+    if (filtraItens && !i.corresponde) continue;
+    const x = porProduto.get(i.produto) ?? { nome: i.produto, unidades: 0, liquidoCents: 0 };
+    x.unidades += i.quantidade - i.qtdDevolvida;
+    x.liquidoCents += liquidoAtual(i);
+    porProduto.set(i.produto, x);
+  }
+  const porColaborador = new Map<string, { nome: string; vendas: number; unidades: number; liquidoCents: number }>();
+  for (const l of linhas) {
+    const x = porColaborador.get(l.colaborador) ?? { nome: l.colaborador, vendas: 0, unidades: 0, liquidoCents: 0 };
+    if (l.unidades > 0) x.vendas += 1;
+    x.unidades += l.unidades;
+    x.liquidoCents += l.liquidoCents;
+    porColaborador.set(l.colaborador, x);
+  }
+  const [cats, forn, pess, prods] = await Promise.all([
+    db.select({ id: categorias.id, nome: categorias.nome }).from(categorias),
+    db.select({ id: fornecedores.id, nome: fornecedores.nome }).from(fornecedores),
+    db.select({ id: usuarios.id, nome: usuarios.nome }).from(usuarios),
+    db.select({ id: produtos.id, nome: produtos.nome }).from(produtos),
+  ]);
+  return {
+    escopo: descreverFiltroVendas(filtroVendasTexto(f), { categorias: cats, fornecedores: forn, pessoas: pess, produtos: prods }),
+    totais: {
+      vendas: linhas.filter((l) => l.unidades > 0).length,
+      unidades: linhas.reduce((a, l) => a + l.unidades, 0),
+      liquidoCents: linhas.reduce((a, l) => a + l.liquidoCents, 0),
+    },
+    porColaborador: [...porColaborador.values()].sort((a, b) => b.liquidoCents - a.liquidoCents),
+    porProduto: [...porProduto.values()].sort((a, b) => b.unidades - a.unidades || a.nome.localeCompare(b.nome, "pt-BR")),
+    linhas,
+  };
+}
+
+const SITUACAO_VENDA: Record<string, string> = { ativa: "", cancelada: " (cancelada)", devolvida_parcial: " (devol. parcial)" };
+
+function blocosVendas(d: Awaited<ReturnType<typeof dadosVendas>>): Bloco[] {
+  const t = d.totais;
+  return [
+    { tipo: "paragrafo", texto: `Escopo: ${d.escopo}. Valores líquidos (com descontos), já descontadas as devoluções.` },
+    {
+      tipo: "kpis",
+      itens: [
+        { rotulo: "Vendas", valor: String(t.vendas) },
+        { rotulo: "Unidades vendidas", valor: String(t.unidades) },
+        { rotulo: "Valor líquido", valor: R(t.liquidoCents), destaque: true },
+      ],
+    },
+    {
+      tipo: "tabela",
+      titulo: "Por colaborador",
+      colunas: [{ titulo: "Colaborador", largura: 5 }, { titulo: "Vendas", largura: 1.4, alinhar: "right" }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
+      linhas: d.porColaborador.map((x) => [x.nome, String(x.vendas), String(x.unidades), R(x.liquidoCents)]),
+      total: ["Total", String(t.vendas), String(t.unidades), R(t.liquidoCents)],
+      vazio: "Nenhuma venda no período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Por produto",
+      colunas: [{ titulo: "Produto", largura: 6 }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
+      linhas: d.porProduto.map((x) => [x.nome, String(x.unidades), R(x.liquidoCents)]),
+      total: ["Total", String(t.unidades), R(t.liquidoCents)],
+      vazio: "Nenhuma venda no período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Vendas detalhadas",
+      colunas: [
+        { titulo: "Data", largura: 1.5 },
+        { titulo: "Venda", largura: 1 },
+        { titulo: "Colaborador", largura: 2 },
+        { titulo: "Cliente", largura: 1.8 },
+        { titulo: "Produtos", largura: 4.2 },
+        { titulo: "Valor", largura: 1.6, alinhar: "right" },
+      ],
+      linhas: d.linhas.map((l) => [formatarData(l.data), `#${l.venda}${SITUACAO_VENDA[l.situacao] ?? ""}`, l.colaborador, l.cliente, l.produtos, R(l.liquidoCents)]),
+      vazio: "Nenhuma venda no período.",
     },
   ];
 }
