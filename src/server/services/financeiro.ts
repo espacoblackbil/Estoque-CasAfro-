@@ -127,7 +127,8 @@ export async function pagamentosPorForma(db: DB, ator: Ator, periodo: Periodo) {
     .select({ forma: vendaPagamentos.forma, valorCents: int(sql`sum(${vendaPagamentos.valorCents})`) })
     .from(vendaPagamentos)
     .innerJoin(vendas, eq(vendas.id, vendaPagamentos.vendaId))
-    .where(naVenda(periodo))
+    // vendas canceladas por inteiro ou convertidas em uso do salão não geraram recebimento
+    .where(and(naVenda(periodo), sql`${vendas.situacao} not in ('cancelada', 'convertida_salao')`))
     .groupBy(vendaPagamentos.forma)
     .orderBy(vendaPagamentos.forma);
 }

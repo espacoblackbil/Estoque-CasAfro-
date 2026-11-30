@@ -1062,7 +1062,7 @@ export async function dadosVendas(db: DB, ator: Ator, p: Periodo, f: FiltroRelat
   };
 }
 
-const SITUACAO_VENDA: Record<string, string> = { ativa: "", cancelada: " (cancelada)", devolvida_parcial: " (devol. parcial)" };
+const SITUACAO_VENDA: Record<string, string> = { ativa: "", cancelada: " (cancelada)", devolvida_parcial: " (devol. parcial)", convertida_salao: " (uso do salão)" };
 
 function blocosVendas(d: Awaited<ReturnType<typeof dadosVendas>>): Bloco[] {
   const t = d.totais;

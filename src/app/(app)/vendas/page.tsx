@@ -10,7 +10,7 @@ import { arred, formatarBRL as R } from "@/domain/money";
 import { formatarData, formatarDataHora, hoje, intervaloDoMes } from "@/domain/datas";
 import { Mensagens, lerParams, type BuscaParams } from "@/components/Mensagens";
 
-const SITUACAO: Record<string, [string, string]> = { ativa: ["Ativa", "verde"], cancelada: ["Cancelada", "rosa"], devolvida_parcial: ["Devolução parcial", "amarelo"] };
+const SITUACAO: Record<string, [string, string]> = { ativa: ["Ativa", "verde"], cancelada: ["Cancelada", "rosa"], devolvida_parcial: ["Devolução parcial", "amarelo"], convertida_salao: ["Convertida em uso do salão", "amarelo"] };
 function refRetirada(fd: FormData) {
   const r = Number(fd.get("retiradaId") || 0);
   const m = Number(fd.get("movId") || 0);

@@ -189,3 +189,58 @@ describe("M10 · cancelar e corrigir retiradas do salão", () => {
     expect(await verificarConsistencia(c.db)).toEqual([]);
   });
 });
+
+describe("M10 · venda lançada por engano vira uso do salão", () => {
+  it("converte a venda inteira: sem faturamento/comissão, vira consumo com o mesmo custo/repasse, estoque igual", async () => {
+    const c = await novoCenario();
+    const { converterVendaEmUsoSalao, registrarVenda, obterVenda, devolverVenda } = await import("@/server/services/vendas");
+    const { listarUsoSalao } = await import("@/server/services/estoque");
+    const { extratoComissoes, registrarPagamentoComissao } = await import("@/server/services/comissoes");
+    const { pagamentosPorForma } = await import("@/server/services/financeiro");
+    const f = await salvarFornecedor(c.db, c.admin, { nome: "Floresça" });
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3000, comissaoBps: 1000 })).id;
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500, comissaoBps: 1000 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: oleo, quantidade: 10, dataEfetiva: "2026-09-01" });
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10, dataEfetiva: "2026-09-01" });
+    const q = async (id: number) => (await c.db.select().from(produtos).where(eq(produtos.id, id)))[0].quantidade;
+    const { venda } = await registrarVenda(c.db, c.admin, { chaveIdempotencia: "conversao-teste-01", colaboradorId: c.colab.id, dataEfetiva: "2026-09-10", itens: [{ produtoId: oleo, quantidade: 1 }, { produtoId: gel, quantidade: 2 }], pagamentos: [{ forma: "pix", valorCents: 12000 }] });
+    await registrarPagamentoComissao(c.db, c.admin, { colaboradorId: c.colab.id, valorCents: 500, dataEfetiva: "2026-09-30" }); // parte da comissão já paga
+    const estoqueAntes = [await q(oleo), await q(gel)];
+    const SET = { de: "2026-09-01", ate: "2026-09-30" };
+
+    await expect(converterVendaEmUsoSalao(c.db, c.colab, venda.id, { justificativa: "era uso do salão" })).rejects.toThrow("permissão");
+    const r = await converterVendaEmUsoSalao(c.db, c.admin, venda.id, { justificativa: "Era uso do salão, lançado como venda" });
+    expect(r).toMatchObject({ situacao: "convertida_salao", unidades: 3 });
+
+    expect([await q(oleo), await q(gel)]).toEqual(estoqueAntes); // estoque igual
+    const res = await apurarResultado(c.db, c.admin, SET);
+    expect(res).toMatchObject({ receitaLiquidaCents: 0, comissoesCents: 0, repassesVendidosCents: 0, consumoInternoUnidades: 3, consumoInternoCents: 3000 + 2 * 1500, repasseDevidoTotalCents: 3000 });
+    expect(await pagamentosPorForma(c.db, c.admin, SET)).toEqual([]);
+    const ext = await extratoComissoes(c.db, c.admin, c.colab.id);
+    expect(ext.geradoCents + ext.estornosCents + ext.ajustesNegativosCents).toBe(0); // comissão totalmente revertida
+    expect(ext.ajustesNegativosCents).toBe(-500); // a parte já paga vira ajuste negativo
+
+    const [ret] = await listarUsoSalao(c.db, c.admin, SET);
+    expect(ret).toMatchObject({ retiradaId: r.retiradaId, dataEfetiva: "2026-09-10", usuario: "Carla Colab" });
+    expect(ret.observacao).toContain(`venda #${venda.id}`);
+    expect(ret.itens.map((i) => [i.produto, i.quantidade])).toEqual([["Óleo", 1], ["Gel", 2]]);
+    expect((await obterVenda(c.db, c.admin, venda.id)).situacao).toBe("convertida_salao");
+    await expect(converterVendaEmUsoSalao(c.db, c.admin, venda.id, { justificativa: "de novo" })).rejects.toThrow("convertida");
+    await expect(devolverVenda(c.db, c.admin, venda.id, { justificativa: "devolver" })).rejects.toThrow("convertida");
+    expect(await verificarConsistencia(c.db)).toEqual([]);
+  });
+
+  it("converte só parte da venda", async () => {
+    const c = await novoCenario();
+    const { converterVendaEmUsoSalao, registrarVenda } = await import("@/server/services/vendas");
+    const { vendaItens } = await import("@/server/db/schema");
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10 });
+    const { venda } = await registrarVenda(c.db, c.admin, { chaveIdempotencia: "conversao-teste-02", colaboradorId: c.colab.id, itens: [{ produtoId: gel, quantidade: 3 }], pagamentos: [{ forma: "pix", valorCents: 10500 }] });
+    const [it] = await c.db.select().from(vendaItens).where(eq(vendaItens.vendaId, venda.id));
+    const r = await converterVendaEmUsoSalao(c.db, c.admin, venda.id, { itens: [{ vendaItemId: it.id, quantidade: 1 }], justificativa: "1 foi usado no salão" });
+    expect(r).toMatchObject({ situacao: "devolvida_parcial", unidades: 1 });
+    const res = await apurarResultado(c.db, c.admin, { de: hoje(), ate: hoje() });
+    expect(res).toMatchObject({ receitaLiquidaCents: 7000, consumoInternoUnidades: 1, consumoInternoCents: 1500 });
+  });
+});

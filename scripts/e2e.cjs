@@ -331,6 +331,23 @@ const OUT = process.argv[2];
   assert.doesNotMatch(nbsp(await page.textContent("main")), /Hidratação da cliente Ana/);
   etapa("administradora cancela retirada do salão e o estoque volta");
 
+  // ── Venda lançada por engano vira uso do salão ──
+  await page.goto(B + "/vender");
+  await page.click(".produto-btn:has-text('Máscara') .produto-area");
+  await page.click("button:has-text('restante') >> nth=0");
+  await page.click("button:has-text('Concluir venda ·')");
+  await page.waitForSelector(".aviso.ok");
+  await page.click("text=Ver venda");
+  await page.waitForSelector("h2:has-text('Mudar para uso do salão')");
+  await page.fill("form:has(button:has-text('Mudar para uso do salão')) input[name=justificativa]", "Era uso do salão, lançado como venda");
+  await page.click("button:has-text('Mudar para uso do salão')");
+  await page.waitForSelector(".aviso.ok");
+  assert.match(await page.textContent(".aviso.ok"), /1 unidade\(s\) passaram de venda para uso do salão/);
+  assert.match(await page.textContent("main"), /Convertida em uso do salão/);
+  await page.goto(B + "/vendas?tipo=salao");
+  assert.match(nbsp(await page.textContent("main")), /Convertida da venda #\d+/);
+  etapa("venda lançada por engano convertida em uso do salão");
+
   assert.deepEqual(errosJs, [], "erros de JavaScript na página");
   console.log("\nE2E concluído sem erros.");
   await browser.close();

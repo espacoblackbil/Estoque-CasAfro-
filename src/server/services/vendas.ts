@@ -13,7 +13,7 @@ import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "../db";
 import {
-  comissaoLancamentos, produtos, usuarios, vendaDevolucoes, vendaItens, vendaPagamentos, vendas,
+  comissaoLancamentos, produtos, retiradasSalao, usuarios, vendaDevolucoes, vendaItens, vendaPagamentos, vendas,
 } from "../db/schema";
 import { ErroNegocio, ErroPermissao } from "../erros";
 import { aplicarBps, arred, ratear } from "@/domain/money";
@@ -287,6 +287,7 @@ export async function devolverVenda(db: DB, ator: Ator, vendaId: number, dados: 
     const [venda] = await tx.select().from(vendas).where(eq(vendas.id, vendaId)).for("update");
     if (!venda) throw new ErroNegocio("Venda não encontrada.");
     if (venda.situacao === "cancelada") throw new ErroNegocio("Esta venda já foi cancelada.");
+    if (venda.situacao === "convertida_salao") throw new ErroNegocio("Esta venda já foi convertida em uso do salão.");
     if (data < venda.dataEfetiva) throw new ErroNegocio("A devolução não pode ser anterior à venda.");
     const itens = await tx.select().from(vendaItens).where(eq(vendaItens.vendaId, vendaId)).orderBy(vendaItens.id);
     const pedidos = v.itens ?? itens.filter((i) => i.quantidade > i.qtdDevolvida).map((i) => ({ vendaItemId: i.id, quantidade: i.quantidade - i.qtdDevolvida }));
@@ -517,4 +518,78 @@ export async function obterVenda(db: DB, ator: Ator, id: number) {
     pagamentos: pagamentos.map((p) => ({ forma: p.forma, valorCents: p.valorCents })),
     devolucoes: devolucoes.map((d) => ({ vendaItemId: d.vendaItemId, quantidade: d.quantidade, dataEfetiva: d.dataEfetiva, liquidoCents: d.liquidoCents, justificativa: d.justificativa })),
   };
+}
+
+// ───────────────────────────── Venda lançada por engano: era uso do salão ─────────────────────────────
+
+const esquemaConversao = z.object({
+  /** Itens e quantidades a converter; vazio = tudo o que ainda não foi devolvido. */
+  itens: z.array(z.object({ vendaItemId: z.number().int().positive(), quantidade: z.number().int().positive() })).optional(),
+  justificativa: z.string().trim().min(3, "Justificativa obrigatória").max(400),
+});
+
+/**
+ * Converte uma venda (ou parte dela) registrada por engano em retirada para uso do salão, numa única transação:
+ *  1. desfaz a venda dos itens na própria data da venda (sai o faturamento; comissão estornada ou
+ *     ajuste negativo se já paga; repasse da venda estornado);
+ *  2. lança os mesmos itens como consumo interno (uso do salão), na mesma data, em nome do colaborador
+ *     da venda, com o custo/repasse congelados da venda.
+ * O estoque termina igual: só muda o motivo da saída. Somente administradores (correção).
+ */
+export async function converterVendaEmUsoSalao(db: DB, ator: Ator, vendaId: number, dados: z.input<typeof esquemaConversao>) {
+  exigirAdmin(ator);
+  const v = esquemaConversao.parse(dados);
+  return db.transaction(async (tx) => {
+    const [venda] = await tx.select().from(vendas).where(eq(vendas.id, vendaId)).for("update");
+    if (!venda) throw new ErroNegocio("Venda não encontrada.");
+    const itensVenda = await tx.select().from(vendaItens).where(eq(vendaItens.vendaId, vendaId)).orderBy(vendaItens.id);
+    const pedidos = v.itens ?? itensVenda.filter((i) => i.quantidade > i.qtdDevolvida).map((i) => ({ vendaItemId: i.id, quantidade: i.quantidade - i.qtdDevolvida }));
+
+    // 1) desfaz a venda desses itens na data da venda (dentro da mesma transação)
+    const dev = await devolverVenda(tx, ator, vendaId, {
+      itens: pedidos,
+      dataEfetiva: venda.dataEfetiva,
+      justificativa: `Convertida em uso do salão: ${v.justificativa}`,
+    });
+
+    // 2) registra como uso do salão
+    const [retirada] = await tx
+      .insert(retiradasSalao)
+      .values({
+        chaveIdempotencia: `conversao-venda-${vendaId}-${Date.now()}`,
+        dataEfetiva: venda.dataEfetiva,
+        usuarioId: venda.colaboradorId,
+        observacao: `Convertida da venda #${vendaId} — ${v.justificativa}`,
+      })
+      .returning();
+    const convertidos = [];
+    for (const ped of [...pedidos].sort((a, b) => a.vendaItemId - b.vendaItemId)) {
+      const it = itensVenda.find((i) => i.id === ped.vendaItemId)!;
+      const p = await travarProduto(tx, it.produtoId);
+      // a retirada fica em nome de quem fez (o colaborador da venda); a auditoria guarda quem converteu
+      const r = await lancarSaida(tx, { id: venda.colaboradorId, nome: "", papel: "colaborador" }, p, {
+        tipo: "consumo_interno",
+        qtd: ped.quantidade,
+        data: venda.dataEfetiva,
+        efeito: "repasse_ou_despesa",
+        justificativa: `Uso do salão — convertida da venda #${vendaId}`,
+        custoUnitarioCents: it.modalidade === "proprio" ? it.custoUnitarioCents : undefined,
+        repasseUnitarioCents: it.modalidade === "consignado" ? it.repasseUnitarioCents : undefined,
+        retiradaId: retirada.id,
+      });
+      convertidos.push({ movId: r.mov.id, produtoId: p.id, nome: p.nome, quantidade: ped.quantidade });
+    }
+    const situacao = dev.situacao === "cancelada" ? "convertida_salao" : dev.situacao;
+    await tx.update(vendas).set({ situacao }).where(eq(vendas.id, vendaId));
+    await auditar(tx, ator, {
+      acao: "converter_venda_uso_salao",
+      entidade: "venda",
+      entidadeId: vendaId,
+      antes: { situacao: venda.situacao },
+      depois: { situacao, retiradaId: retirada.id, itens: convertidos },
+      justificativa: v.justificativa,
+      dataEfetiva: venda.dataEfetiva,
+    });
+    return { situacao, retiradaId: retirada.id, unidades: convertidos.reduce((a, c) => a + c.quantidade, 0) };
+  });
 }

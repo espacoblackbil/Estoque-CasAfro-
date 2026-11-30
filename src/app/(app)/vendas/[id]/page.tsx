@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getDb } from "@/server/db";
 import { executarAcao, exigirSessao, exigirSessaoAdmin } from "@/server/sessao";
-import { devolverVenda, obterVenda } from "@/server/services/vendas";
+import { converterVendaEmUsoSalao, devolverVenda, obterVenda } from "@/server/services/vendas";
 import { ehAdmin } from "@/server/services/permissoes";
 import { formatarBRL as R } from "@/domain/money";
 import { formatarData, formatarDataHora, hoje } from "@/domain/datas";
@@ -9,6 +9,23 @@ import { campo, campoOpcional } from "@/app/formularios";
 import { Mensagens, lerParams, type BuscaParams } from "@/components/Mensagens";
 
 const FORMA: Record<string, string> = { pix: "Pix", dinheiro: "Dinheiro", debito: "Débito", credito: "Crédito" };
+
+async function acaoConverterSalao(fd: FormData) {
+  "use server";
+  const ator = await exigirSessaoAdmin();
+  const id = Number(fd.get("vendaId"));
+  const itens = [...fd.entries()]
+    .filter(([k, v]) => k.startsWith("sal_") && String(v).trim() !== "" && Number(v) > 0)
+    .map(([k, v]) => ({ vendaItemId: Number(k.slice(4)), quantidade: Number(v) }));
+  await executarAcao(
+    async () => {
+      if (!itens.length) throw new Error("Valor inválido: informe a quantidade que foi usada no salão");
+      return converterVendaEmUsoSalao(await getDb(), ator, id, { itens, justificativa: campo(fd, "justificativa") });
+    },
+    `/vendas/${id}`,
+    (r) => `Pronto: ${r.unidades} unidade(s) passaram de venda para uso do salão (retirada #${r.retiradaId}). Faturamento e comissão foram estornados; o estoque não muda.`,
+  );
+}
 
 async function acaoDevolver(fd: FormData) {
   "use server";
@@ -48,7 +65,7 @@ export default async function Venda({ params, searchParams }: { params: Promise<
       <div className="grade">
         <div className="kpi verde"><div className="rotulo">Total</div><div className="valor">{R(v.liquidoCents)}</div></div>
         <div className="kpi"><div className="rotulo">Colaborador</div><div className="valor" style={{ fontSize: "1.05rem" }}>{v.colaborador}</div><div className="detalhe">{v.cliente ? `Cliente: ${v.cliente}` : "Cliente não informado"}</div></div>
-        <div className="kpi"><div className="rotulo">Situação</div><div className="valor" style={{ fontSize: "1.05rem" }}>{v.situacao === "ativa" ? "Ativa" : v.situacao === "cancelada" ? "Cancelada" : "Devolução parcial"}</div>
+        <div className="kpi"><div className="rotulo">Situação</div><div className="valor" style={{ fontSize: "1.05rem" }}>{v.situacao === "ativa" ? "Ativa" : v.situacao === "cancelada" ? "Cancelada" : v.situacao === "convertida_salao" ? "Convertida em uso do salão" : "Devolução parcial"}</div>
           <div className="detalhe">{v.estoqueNegativo && "Vendida com estoque negativo. "}{v.autorizadoPor && `Margem negativa autorizada por ${v.autorizadoPor}.`}</div></div>
       </div>
       <section className="cartao tabela-wrap">
@@ -81,6 +98,25 @@ export default async function Venda({ params, searchParams }: { params: Promise<
         <section className="cartao">
           <h2>Devoluções e cancelamentos</h2>
           <ul className="lista">{v.devolucoes.map((d, k) => <li key={k}><span>{formatarData(d.dataEfetiva)} · {d.quantidade} un · {d.justificativa}</span><strong className="num">−{R(d.liquidoCents)}</strong></li>)}</ul>
+        </section>
+      )}
+
+      {admin && restante > 0 && (
+        <section className="cartao" style={{ borderColor: "var(--amarelo)" }}>
+          <h2>Mudar para uso do salão</h2>
+          <p className="suave">Use quando o produto foi retirado para uso no salão, mas foi registrado como venda por engano. A venda desses itens é desfeita na mesma data (sem faturamento e com a comissão estornada) e eles passam a constar como retirada para o salão em nome de {v.colaborador}. O estoque não muda.</p>
+          <form action={acaoConverterSalao}>
+            <input type="hidden" name="vendaId" value={v.id} />
+            {v.itens.filter((i) => i.quantidade > i.qtdDevolvida).map((i) => (
+              <div className="acoes" key={i.id} style={{ justifyContent: "space-between", flexWrap: "nowrap", marginBottom: 8 }}>
+                <label style={{ margin: 0, fontWeight: 500 }}>{i.produto} <small className="suave">(vendidos {i.quantidade - i.qtdDevolvida})</small></label>
+                <input name={`sal_${i.id}`} type="number" min={0} max={i.quantidade - i.qtdDevolvida} inputMode="numeric" defaultValue={i.quantidade - i.qtdDevolvida} style={{ width: 90 }} aria-label={`Quantidade usada no salão de ${i.produto}`} />
+              </div>
+            ))}
+            <p className="suave" style={{ fontSize: "0.8rem", margin: "0 0 8px" }}>Deixe a quantidade usada no salão. Coloque 0 no que foi vendido de verdade.</p>
+            <div className="campo"><label>Justificativa</label><input name="justificativa" required minLength={3} placeholder="Ex.: era uso do salão, lançado como venda" /></div>
+            <button className="btn amarelo">Mudar para uso do salão</button>
+          </form>
         </section>
       )}
 
