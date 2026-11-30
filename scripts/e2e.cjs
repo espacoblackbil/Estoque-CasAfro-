@@ -172,6 +172,20 @@ const OUT = process.argv[2];
   assert.match(detalhe, /R\$ 3,60/); // 8% de 45,00
   etapa("venda retroativa preserva preço, repasse e comissão da época");
 
+  // ── Histórico de vendas: produtos vendidos e filtros ──
+  await page.goto(B + "/vendas");
+  await page.click("summary:has-text('Filtrar vendas')");
+  await page.fill("input[name=de]", "2026-01-01");
+  await page.selectOption("select[name=produto]", { label: "Máscara Nutritiva 500g" });
+  await page.click("text=Aplicar filtros");
+  await page.waitForSelector(".aviso.atencao");
+  assert.match(nbsp(await page.textContent(".aviso.atencao")), /produto: Máscara Nutritiva 500g: 1 unidade\(s\)/);
+  const historico = nbsp(await page.textContent("main"));
+  assert.match(historico, /1× Máscara Nutritiva 500g/);
+  assert.match(historico, /2× Óleo de Coco 120ml/); // demais itens da mesma venda aparecem (esmaecidos)
+  assert.doesNotMatch(historico, /15\/09\/2026/); // a venda retroativa só tem óleo: fica de fora
+  etapa("histórico de vendas mostra os produtos e filtra por produto e data");
+
   // ── Consumo interno de consignado ──
   await page.goto(B + "/estoque");
   await page.click("summary:has-text('Saída')");

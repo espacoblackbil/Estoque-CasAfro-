@@ -375,13 +375,42 @@ export const cancelarVenda = (db: DB, ator: Ator, vendaId: number, justificativa
 // ───────────────────────────── Consultas ─────────────────────────────
 
 /** Lista vendas. Colaborador vê apenas as suas (responsável ou registrante), sem custos. */
-export async function listarVendas(db: DB, ator: Ator, filtro: { de?: string; ate?: string; colaboradorId?: number; limite?: number } = {}) {
+export interface FiltroVendas {
+  de?: string;
+  ate?: string;
+  colaboradorId?: number;
+  /** Vendas que contêm este produto. */
+  produtoId?: number;
+  /** Vendas com itens deste fornecedor (gravado no item na hora da venda). Só administradores. */
+  fornecedorId?: number;
+  /** Vendas com produtos desta categoria (cadastro atual do produto). */
+  categoriaId?: number;
+  limite?: number;
+}
+
+/**
+ * Lista vendas com os produtos de cada uma. Colaborador vê apenas as suas, sem custos.
+ * Com filtro de produto/fornecedor/categoria, a venda aparece se tiver ao menos um item que atenda,
+ * e os itens que atendem vêm marcados (`corresponde`).
+ */
+export async function listarVendas(db: DB, ator: Ator, filtro: FiltroVendas = {}) {
+  const admin = ehAdmin(ator);
+  if (!admin && filtro.fornecedorId) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
   const conds: SQL[] = [];
   if (filtro.de) conds.push(gte(vendas.dataEfetiva, filtro.de));
   if (filtro.ate) conds.push(lte(vendas.dataEfetiva, filtro.ate));
-  if (!ehAdmin(ator)) conds.push(eq(vendas.colaboradorId, ator.id));
+  if (!admin) conds.push(eq(vendas.colaboradorId, ator.id));
   else if (filtro.colaboradorId) conds.push(eq(vendas.colaboradorId, filtro.colaboradorId));
-  return db
+
+  const condItem: SQL[] = [];
+  if (filtro.produtoId) condItem.push(eq(vendaItens.produtoId, filtro.produtoId));
+  if (filtro.fornecedorId) condItem.push(eq(vendaItens.fornecedorId, filtro.fornecedorId));
+  if (filtro.categoriaId) condItem.push(eq(produtos.categoriaId, filtro.categoriaId));
+  if (condItem.length) {
+    conds.push(sql`exists (select 1 from ${vendaItens} inner join ${produtos} on ${produtos.id} = ${vendaItens.produtoId} where ${vendaItens.vendaId} = ${vendas.id} and ${and(...condItem)})`);
+  }
+
+  const lista = await db
     .select({
       id: vendas.id,
       dataEfetiva: vendas.dataEfetiva,
@@ -400,6 +429,29 @@ export async function listarVendas(db: DB, ator: Ator, filtro: { de?: string; at
     .where(conds.length ? and(...conds) : undefined)
     .orderBy(desc(vendas.dataEfetiva), desc(vendas.id))
     .limit(filtro.limite ?? 200);
+  if (!lista.length) return [];
+
+  const itens = await db
+    .select({
+      vendaId: vendaItens.vendaId,
+      produtoId: vendaItens.produtoId,
+      produto: produtos.nome,
+      quantidade: vendaItens.quantidade,
+      qtdDevolvida: vendaItens.qtdDevolvida,
+      liquidoCents: vendaItens.liquidoCents,
+      corresponde: condItem.length ? sql<boolean>`(${and(...condItem)})` : sql<boolean>`true`,
+    })
+    .from(vendaItens)
+    .innerJoin(produtos, eq(produtos.id, vendaItens.produtoId))
+    .where(inArray(vendaItens.vendaId, lista.map((v) => v.id)))
+    .orderBy(vendaItens.id);
+
+  return lista.map((v) => ({
+    ...v,
+    itens: itens
+      .filter((i) => i.vendaId === v.id)
+      .map(({ vendaId: _v, ...i }) => ({ ...i, corresponde: !!i.corresponde })),
+  }));
 }
 
 export async function obterVenda(db: DB, ator: Ator, id: number) {
