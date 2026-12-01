@@ -1,0 +1,1 @@
+ALTER TYPE "public"."tipo_relatorio" ADD VALUE 'vendas';
