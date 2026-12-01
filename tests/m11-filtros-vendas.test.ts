@@ -112,7 +112,25 @@ describe("M11 · relatório de vendas por vários fornecedores", () => {
     expect(await totais([cafe, garage, 0])).toEqual({ vendas: 1, unidades: 3, liquidoCents: 4500 });
     expect(await totais([0])).toEqual({ vendas: 1, unidades: 1, liquidoCents: 500 });
     const r = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds: [garage, cafe, 0, cafe] } });
-    expect(r).toMatchObject({ nova: false, emissao: { filtro: `fornecedores:0,${cafe},${garage}` } }); // mesma seleção, mesma versão
+    expect(r).toMatchObject({ nova: true, emissao: { versao: 2, filtro: `fornecedores:0,${cafe},${garage}` } }); // mesma seleção (em outra ordem) = mesmo relatório, nova versão
     expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === r.emissao.id)?.escopo).toBe("Fornecedores: sem fornecedor, Café Bem Bom, Garage");
+  });
+});
+
+describe("M11 · gerar de novo depois de novas vendas", () => {
+  it("o relatório gerado de novo traz as vendas registradas depois", async () => {
+    const c = await novoCenario();
+    const { emitirRelatorio } = await import("@/server/services/relatorios");
+    const { hoje, intervaloDoMes } = await import("@/domain/datas");
+    const [de, ate] = intervaloDoMes(hoje().slice(0, 7));
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3000, custoCents: 1000 })).id;
+    await registrarEntrada(c.db, c.admin, { produtoId: gel, quantidade: 10 });
+    await registrarVenda(c.db, c.colab, { chaveIdempotencia: "de-novo-venda-1", colaboradorId: c.colab.id, itens: [{ produtoId: gel, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 3000 }] });
+    const v1 = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: { de, ate } });
+    await registrarVenda(c.db, c.colab, { chaveIdempotencia: "de-novo-venda-2", colaboradorId: c.colab.id, itens: [{ produtoId: gel, quantidade: 2 }], pagamentos: [{ forma: "pix", valorCents: 6000 }] });
+    const v2 = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: { de, ate } });
+    expect((v1.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000 });
+    expect(v2.emissao).toMatchObject({ versao: 2, retificado: false });
+    expect((v2.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 9000 });
   });
 });

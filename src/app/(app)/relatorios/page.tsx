@@ -7,6 +7,11 @@ import { formatarData, formatarDataHora, hoje, intervaloDoMes } from "@/domain/d
 import { campo, inteiroOpcional } from "@/app/formularios";
 import { ErroNegocio } from "@/server/erros";
 import { Mensagens, lerParams, type BuscaParams } from "@/components/Mensagens";
+import { SeletorPeriodo as SeletorPeriodoCliente } from "@/components/SeletorPeriodo";
+
+/** Depois de gerar, volta à Central destacando o PDF novo. */
+const irParaPdf = (r: { emissao: { id: number } }) => `/relatorios?novo=${r.emissao.id}`;
+const periodoTexto = (r: { emissao: { inicio: string; fim: string } }) => `${formatarData(r.emissao.inicio)} a ${formatarData(r.emissao.fim)}`;
 
 function periodoDoForm(fd: FormData) {
   if (campo(fd, "modo") === "mes") {
@@ -21,9 +26,8 @@ async function acaoFechamento(fd: FormData) {
   const ator = await exigirSessaoAdmin();
   const db = await getDb();
   await executarAcao(() => fechamento(db, ator, periodoDoForm(fd)), "/relatorios", (r) => {
-    const novas = r.filter((x) => x.nova);
-    const retif = novas.filter((x) => x.emissao.retificado).length;
-    return `Fechamento: ${r.length} relatório(s); ${novas.length} nova(s) versão(ões)${retif ? `, ${retif} retificada(s)` : ""}; ${r.length - novas.length} sem alteração.`;
+    const retif = r.filter((x) => x.emissao.retificado).length;
+    return `Fechamento ${r[0] ? periodoTexto(r[0]) : ""}: ${r.length} relatório(s) gerado(s)${retif ? `, ${retif} retificado(s)` : ""}. Os PDFs estão no topo da lista abaixo.`;
   });
 }
 
@@ -41,7 +45,7 @@ async function acaoVendas(fd: FormData) {
       // nenhum marcado = todos; "0" = produtos sem fornecedor
       fornecedorIds: fd.getAll("vFornecedores").map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0),
     },
-  }), "/relatorios", (r) => r.nova ? "Relatório de vendas emitido. Toque em PDF na lista abaixo." : "Nada mudou desde a última emissão; a versão existente foi mantida.");
+  }), "/relatorios", (r) => `Relatório de vendas gerado (${periodoTexto(r)}).`, { destinoSucesso: irParaPdf });
 }
 
 async function acaoUsoSalao(fd: FormData) {
@@ -57,7 +61,7 @@ async function acaoUsoSalao(fd: FormData) {
       fornecedorId: inteiroOpcional(fd, "usoFornecedor"),
       usuarioId: inteiroOpcional(fd, "usoPessoa"),
     },
-  }), "/relatorios", (r) => r.nova ? "Relatório de uso do salão emitido. Toque em PDF na lista abaixo." : "Nada mudou desde a última emissão; a versão existente foi mantida.");
+  }), "/relatorios", (r) => `Relatório de uso do salão gerado (${periodoTexto(r)}).`, { destinoSucesso: irParaPdf });
 }
 
 async function acaoInventario(fd: FormData) {
@@ -71,7 +75,7 @@ async function acaoInventario(fd: FormData) {
     if (escopo === "fornecedor" && !fornecedorId) throw new ErroNegocio("Selecione o fornecedor do inventário.");
     if (escopo === "produto" && !produtoId) throw new ErroNegocio("Selecione o produto do inventário.");
     return emitirInventario(db, ator, { fornecedorId, produtoId });
-  }, "/relatorios", (r) => r.nova ? "Relatório de inventário emitido. Toque em PDF na lista abaixo." : "O estoque não mudou desde a última emissão de hoje; a versão existente foi mantida.");
+  }, "/relatorios", "Relatório de inventário gerado (posição de agora).", { destinoSucesso: irParaPdf });
 }
 
 async function acaoEmitir(fd: FormData) {
@@ -82,33 +86,28 @@ async function acaoEmitir(fd: FormData) {
     tipo: campo(fd, "tipo") as TipoRelatorio,
     escopoId: inteiroOpcional(fd, campo(fd, "tipo") === "fornecedor" ? "fornecedorId" : "colaboradorId"),
     periodo: periodoDoForm(fd),
-  }), "/relatorios", "Relatório emitido. Se nada mudou desde a última emissão, a versão existente foi mantida.");
+  }), "/relatorios", (r) => `Relatório gerado (${periodoTexto(r)}).`, { destinoSucesso: irParaPdf });
 }
 
 function SeletorPeriodo() {
   const mes = hoje().slice(0, 7);
   const [de, ate] = intervaloDoMes(mes);
-  return (
-    <div className="linha-campos">
-      <div className="campo"><label>Período</label>
-        <select name="modo" defaultValue="mes"><option value="mes">Mês completo</option><option value="intervalo">Intervalo personalizado</option></select>
-      </div>
-      <div className="campo"><label>Mês</label><input type="month" name="mes" defaultValue={mes} /></div>
-      <div className="campo"><label>De (intervalo)</label><input type="date" name="de" defaultValue={de} /></div>
-      <div className="campo"><label>Até (intervalo)</label><input type="date" name="ate" defaultValue={ate} /></div>
-    </div>
-  );
+  return <SeletorPeriodoCliente mes={mes} de={de} ate={ate} />;
 }
 
 export default async function Relatorios({ searchParams }: { searchParams: BuscaParams }) {
   const ator = await exigirSessaoAdmin();
   const db = await getDb();
-  const { ok, erro } = await lerParams(searchParams);
+  const { ok, erro, s } = await lerParams(searchParams);
+  const novo = s("novo") && /^\d+$/.test(s("novo")!) ? Number(s("novo")) : undefined;
   const [emissoes, fornecedores, pessoas, produtos, categorias] = await Promise.all([listarEmissoes(db, ator, { limite: 100 }), listarFornecedores(db, ator), listarVendedores(db, ator), listarProdutosAdmin(db, ator, { incluirInativos: true }), listarCategorias(db)]);
   return (
     <>
       <Mensagens ok={ok} erro={erro} />
-      <div className="cabecalho-pagina"><div><h1>Central de Relatórios</h1><p className="suave">Fechamento mensal em PDF. Correções posteriores geram versões retificadas; as anteriores ficam arquivadas.</p></div></div>
+      {novo && !erro && (
+        <a className="btn amarelo bloco" style={{ marginBottom: 16, minHeight: 52 }} href={`/relatorios/${novo}/pdf`} target="_blank" rel="noopener">📄 Abrir o PDF gerado</a>
+      )}
+      <div className="cabecalho-pagina"><div><h1>Central de Relatórios</h1><p className="suave">Cada pedido gera um PDF novo com os dados de agora. As versões anteriores ficam guardadas na lista.</p></div></div>
       <section className="cartao">
         <h2>Fechamento do período</h2>
         <p className="suave">Gera o PDF geral, o resumo de comissões, o uso do salão e os PDFs individuais de cada fornecedor com repasse e de cada colaborador com movimento.</p>

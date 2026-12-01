@@ -257,6 +257,26 @@ const OUT = process.argv[2];
   assert.match(await page.locator("tr", { hasText: "Relatório de vendas" }).first().textContent(), /Fornecedores: sem fornecedor, Ayo Cosméticos/);
   etapa("relatório PDF de vendas com fornecedores escolhidos");
 
+  // intervalo de datas: só os campos De/Até aparecem; o PDF novo pode ser aberto direto
+  const formVendas3 = page.locator("form:has(button:has-text('Gerar PDF de vendas'))");
+  assert.equal(await formVendas3.locator("input[name=de]").count(), 0);
+  await formVendas3.locator("select[aria-label=Período]").selectOption("intervalo");
+  await formVendas3.locator("input[name=de]").fill("2026-09-01");
+  await formVendas3.locator("input[name=ate]").fill("2026-09-30");
+  await formVendas3.locator("button:has-text('Gerar PDF de vendas')").click();
+  await page.waitForSelector(".aviso.ok:has-text('01/09/2026 a 30/09/2026')");
+  assert.match(await page.textContent(".aviso.ok"), /Relatório de vendas gerado \(01\/09\/2026 a 30\/09\/2026\)/);
+  const hrefNovo = await page.locator("a:has-text('Abrir o PDF gerado')").getAttribute("href");
+  assert.equal((await page.request.get(B + hrefNovo)).status(), 200);
+  // pedir de novo sempre gera outro PDF
+  await page.locator("form:has(button:has-text('Gerar PDF de vendas')) select[aria-label=Período]").selectOption("intervalo");
+  await page.locator("form:has(button:has-text('Gerar PDF de vendas')) input[name=de]").fill("2026-09-01");
+  await page.locator("form:has(button:has-text('Gerar PDF de vendas')) input[name=ate]").fill("2026-09-30");
+  await page.locator("form:has(button:has-text('Gerar PDF de vendas')) button:has-text('Gerar PDF de vendas')").click();
+  await page.waitForFunction((antigo) => document.querySelector("a[href$='/pdf']")?.getAttribute("href") !== antigo, hrefNovo);
+  assert.notEqual(await page.locator("a:has-text('Abrir o PDF gerado')").getAttribute("href"), hrefNovo);
+  etapa("relatório por intervalo de datas e geração sempre nova");
+
   // ── Reposição e lucro (administradora principal) ──
   await page.goto(B + "/reposicao?mes=2026-09&por=produto");
   const rep = nbsp(await page.textContent("main"));

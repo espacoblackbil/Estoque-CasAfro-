@@ -610,7 +610,7 @@ export async function emitirRelatorio(
       .where(and(eq(relatorioEmissoes.tipo, args.tipo), eq(relatorioEmissoes.escopoId, escopoId), eq(relatorioEmissoes.filtro, filtro), eq(relatorioEmissoes.inicio, p.de), eq(relatorioEmissoes.fim, p.ate)))
       .orderBy(desc(relatorioEmissoes.versao))
       .limit(1);
-    if (ultima && ultima.hashDados === hash) return { emissao: ultima, nova: false };
+    // sempre gera uma nova versão a pedido; as anteriores ficam guardadas
 
     const versao = (ultima?.versao ?? 0) + 1;
     // Retificação = o período já tinha terminado quando a versão anterior foi emitida e algum total mudou.
@@ -910,7 +910,7 @@ export async function emitirInventario(db: DB, ator: Ator, f: FiltroInventario =
       .where(and(eq(relatorioEmissoes.tipo, "inventario"), eq(relatorioEmissoes.filtro, dados.filtro), eq(relatorioEmissoes.inicio, dia), eq(relatorioEmissoes.fim, dia)))
       .orderBy(desc(relatorioEmissoes.versao))
       .limit(1);
-    if (ultima && ultima.hashDados === hash) return { emissao: ultima, nova: false };
+    // sempre gera uma nova versão a pedido; as anteriores ficam guardadas
     const versao = (ultima?.versao ?? 0) + 1;
     const cfg = await obterConfiguracoes(tx);
     const agora = new Date();

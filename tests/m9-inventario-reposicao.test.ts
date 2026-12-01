@@ -89,17 +89,17 @@ describe("M9 · relatório de inventário e demonstrativo de reposição", () =>
     await expect(dadosInventario(c.db, c.colab)).rejects.toThrow("permissão");
   });
 
-  it("PDF de inventário: nova versão só quando o estoque muda", async () => {
+  it("PDF de inventário: cada pedido gera uma versão nova", async () => {
     const r1 = await emitirInventario(c.db, c.admin, { fornecedorId: distrib });
     expect(r1).toMatchObject({ nova: true, emissao: { versao: 1, retificado: false, filtro: `fornecedor:${distrib}` } });
-    expect((await emitirInventario(c.db, c.admin, { fornecedorId: distrib })).nova).toBe(false);
+    expect((await emitirInventario(c.db, c.admin, { fornecedorId: distrib })).emissao).toMatchObject({ versao: 2, retificado: false });
     await registrarEntrada(c.db, c.admin, { produtoId: mascara, quantidade: 2, custoUnitarioCents: 2600 });
     const r3 = await emitirInventario(c.db, c.admin, { fornecedorId: distrib });
-    expect(r3).toMatchObject({ nova: true, emissao: { versao: 2, retificado: false } });
+    expect(r3).toMatchObject({ nova: true, emissao: { versao: 3, retificado: false } });
     const lista = await listarEmissoes(c.db, c.admin);
     expect(lista.find((l) => l.id === r3.emissao.id)?.escopo).toBe("Fornecedor: Distribuidora Ayo");
     const { pdf, nome } = await obterPdf(c.db, c.admin, r3.emissao.id);
-    expect(nome).toMatch(/^casafro-inventario-fornecedor-\d+-\d{4}-\d{2}-\d{2}-v2\.pdf$/);
+    expect(nome).toMatch(/^casafro-inventario-fornecedor-\d+-\d{4}-\d{2}-\d{2}-v3\.pdf$/);
     if (temPdftotext) {
       const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "casafro-")), "i.pdf");
       fs.writeFileSync(arq, pdf);

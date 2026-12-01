@@ -130,13 +130,13 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
 
   it("critério 8 — corrigir movimentação anterior gera relatório retificado e preserva a versão anterior", async () => {
     const reemissao = await emitirRelatorio(c.db, c.admin, { tipo: "geral", periodo: SET });
-    expect(reemissao.nova).toBe(false); // nada mudou → mesma versão
+    expect(reemissao.emissao).toMatchObject({ versao: 2, retificado: false }); // pedido de novo, nada mudou → versão comum
     const v1 = reemissao.emissao;
 
     await corrigirMovimentacao(c.db, c.admin, danoId, { quantidade: 2, dataEfetiva: "2026-09-12", justificativa: "Eram 2 frascos danificados" });
     const { emissao: v2, nova } = await emitirRelatorio(c.db, c.admin, { tipo: "geral", periodo: SET });
     expect(nova).toBe(true);
-    expect(v2).toMatchObject({ versao: 2, retificado: true });
+    expect(v2).toMatchObject({ versao: 3, retificado: true });
     const alt = v2.alteracoes as { totais: { campo: string; antes: number; depois: number }[]; registros: { acao: string; justificativa: string }[] };
     expect(alt.totais).toContainEqual({ campo: "perdasDanosCents", antes: 3000, depois: 6000 });
     expect(alt.totais).toContainEqual({ campo: "resultadoEstimadoCents", antes: -1438, depois: -4438 });
@@ -163,9 +163,9 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
     expect(tipos).toEqual([`colaborador:${c.colab.id}`, "comissoes:0", `fornecedor:${fornId}`, "geral:0", "uso_salao:0"].sort());
     const lista = await listarEmissoes(c.db, c.admin);
     expect(lista.some((l) => l.tipo === "fornecedor" && l.escopo === "Ayo Cosméticos")).toBe(true);
-    // relatórios sem alterações não geram novas versões
+    // gerar de novo sempre produz PDFs novos; sem mudança nos totais, nenhum sai como retificado
     const r2 = await fechamento(c.db, c.admin, SET);
-    expect(r2.every((x) => !x.nova)).toBe(true);
+    expect(r2.every((x) => x.nova && !x.emissao.retificado)).toBe(true);
   });
 });
 

@@ -47,12 +47,17 @@ export function mensagemDeErro(e: unknown): string | null {
  * Executa uma operação de formulário e redireciona com mensagem de sucesso ou erro.
  * Erros inesperados são registrados e mostrados de forma genérica.
  */
-export async function executarAcao<T>(fn: () => Promise<T>, destino: string, sucesso: string | ((r: T) => string)): Promise<never> {
+export async function executarAcao<T>(
+  fn: () => Promise<T>,
+  destino: string,
+  sucesso: string | ((r: T) => string),
+  opcoes: { destinoSucesso?: (r: T) => string } = {},
+): Promise<never> {
   let url: string;
   try {
     const r = await fn();
     dadosAlterados();
-    url = comParam(destino, "ok", typeof sucesso === "function" ? sucesso(r) : sucesso);
+    url = comParam(opcoes.destinoSucesso ? opcoes.destinoSucesso(r) : destino, "ok", typeof sucesso === "function" ? sucesso(r) : sucesso);
   } catch (e) {
     const msg = mensagemDeErro(e);
     if (!msg) console.error(e);
