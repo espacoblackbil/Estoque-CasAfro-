@@ -38,7 +38,8 @@ async function acaoVendas(fd: FormData) {
       colaboradorId: inteiroOpcional(fd, "vColaborador"),
       produtoId: inteiroOpcional(fd, "vProduto"),
       categoriaId: inteiroOpcional(fd, "vCategoria"),
-      fornecedorId: inteiroOpcional(fd, "vFornecedor"),
+      // nenhum marcado = todos; "0" = produtos sem fornecedor
+      fornecedorIds: fd.getAll("vFornecedores").map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0),
     },
   }), "/relatorios", (r) => r.nova ? "Relatório de vendas emitido. Toque em PDF na lista abaixo." : "Nada mudou desde a última emissão; a versão existente foi mantida.");
 }
@@ -125,8 +126,17 @@ export default async function Relatorios({ searchParams }: { searchParams: Busca
             <div className="campo"><label>Colaborador</label><select name="vColaborador"><option value="">Todos</option>{pessoas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
             <div className="campo"><label>Produto</label><select name="vProduto"><option value="">Todos</option>{produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}</select></div>
             <div className="campo"><label>Categoria</label><select name="vCategoria"><option value="">Todas</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></div>
-            <div className="campo"><label>Fornecedor</label><select name="vFornecedor"><option value="">Todos</option>{fornecedores.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></div>
           </div>
+          <fieldset className="campo" style={{ border: "1px solid var(--linha)", borderRadius: 12, padding: "10px 12px" }}>
+            <legend style={{ fontWeight: 600, fontSize: "0.85rem", padding: "0 4px" }}>Fornecedores</legend>
+            <div className="ajuda" style={{ marginTop: 0, marginBottom: 8 }}>Nenhum marcado = <strong>todos</strong>. Marque um ou vários para escolher quais entram no relatório.</div>
+            <div className="grade-fornecedores">
+              {fornecedores.map((f) => (
+                <label key={f.id} className="check" style={{ fontWeight: 500 }}><input type="checkbox" name="vFornecedores" value={f.id} /> {f.nome}{f.ativo ? "" : " (inativo)"}</label>
+              ))}
+              <label className="check" style={{ fontWeight: 500 }}><input type="checkbox" name="vFornecedores" value={0} /> Sem fornecedor (produtos próprios)</label>
+            </div>
+          </fieldset>
           <button className="btn primario">Gerar PDF de vendas</button>
         </form>
       </section>

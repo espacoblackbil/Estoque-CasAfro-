@@ -77,3 +77,42 @@ describe("M11 · relatório PDF de vendas com filtros", () => {
     expect((await obterPdf(c.db, c.admin, carla.emissao.id)).nome).toBe(`casafro-vendas-colaborador-${c.colab.id}-2026-09-01_2026-09-30-v1.pdf`);
   });
 });
+
+describe("M11 · relatório de vendas por vários fornecedores", () => {
+  it("todos, um, vários (deixando um de fora) e sem fornecedor", async () => {
+    const c = await novoCenario();
+    const { emitirRelatorio, listarEmissoes } = await import("@/server/services/relatorios");
+    const nomes = ["Café Bem Bom", "Floresça", "Garage"];
+    const forn = [];
+    for (const n of nomes) forn.push((await salvarFornecedor(c.db, c.admin, { nome: n })).id);
+    const [cafe, floresca, garage] = forn;
+    const prod = async (nome: string, fornecedorId: number | null, preco: number) => {
+      const id = (await criarProduto(c.db, c.admin, fornecedorId
+        ? { nome, modalidade: "consignado", fornecedorId, precoVendaCents: preco, repasseCents: preco / 2 }
+        : { nome, modalidade: "proprio", precoVendaCents: preco, custoCents: preco / 2 })).id;
+      await registrarEntrada(c.db, c.admin, { produtoId: id, quantidade: 10, dataEfetiva: "2026-09-01" });
+      return id;
+    };
+    const pCafe = await prod("Café", cafe, 1000);
+    const pFlor = await prod("Óleo Floresça", floresca, 2000);
+    const pGar = await prod("Boné Garage", garage, 3000);
+    const pProprio = await prod("Refrigerante", null, 500);
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "multi-forn-0001", colaboradorId: c.colab.id, dataEfetiva: "2026-09-05",
+      itens: [{ produtoId: pCafe, quantidade: 1 }, { produtoId: pFlor, quantidade: 1 }, { produtoId: pGar, quantidade: 1 }, { produtoId: pProprio, quantidade: 1 }],
+      pagamentos: [{ forma: "pix", valorCents: 6500 }] });
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "multi-forn-0002", colaboradorId: c.colab.id, dataEfetiva: "2026-09-06",
+      itens: [{ produtoId: pFlor, quantidade: 2 }], pagamentos: [{ forma: "pix", valorCents: 4000 }] });
+    const SET = { de: "2026-09-01", ate: "2026-09-30" };
+    const totais = async (fornecedorIds: number[]) =>
+      ((await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds } })).emissao.dados as { totais: unknown }).totais;
+
+    expect(await totais([])).toEqual({ vendas: 2, unidades: 6, liquidoCents: 10500 });
+    expect(await totais([floresca])).toEqual({ vendas: 2, unidades: 3, liquidoCents: 6000 });
+    // todos menos a Floresça, incluindo os próprios sem fornecedor
+    expect(await totais([cafe, garage, 0])).toEqual({ vendas: 1, unidades: 3, liquidoCents: 4500 });
+    expect(await totais([0])).toEqual({ vendas: 1, unidades: 1, liquidoCents: 500 });
+    const r = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds: [garage, cafe, 0, cafe] } });
+    expect(r).toMatchObject({ nova: false, emissao: { filtro: `fornecedores:0,${cafe},${garage}` } }); // mesma seleção, mesma versão
+    expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === r.emissao.id)?.escopo).toBe("Fornecedores: sem fornecedor, Café Bem Bom, Garage");
+  });
+});

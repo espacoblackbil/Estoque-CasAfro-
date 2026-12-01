@@ -1069,11 +1069,26 @@ function blocosUsoSalao(d: Awaited<ReturnType<typeof dadosUsoSalao>>): Bloco[] {
 
 // ───────────────────────────── Vendas (lista filtrável) ─────────────────────────────
 
-export interface FiltroRelatorioVendas { produtoId?: number; categoriaId?: number; fornecedorId?: number; colaboradorId?: number }
-const CHAVES_FILTRO_VENDAS = [["produto", "produtoId"], ["categoria", "categoriaId"], ["fornecedor", "fornecedorId"], ["colaborador", "colaboradorId"]] as const;
+export interface FiltroRelatorioVendas {
+  produtoId?: number;
+  categoriaId?: number;
+  colaboradorId?: number;
+  /** Um ou vários fornecedores; 0 = produtos sem fornecedor. Vazio = todos. */
+  fornecedorIds?: number[];
+}
+
+/** Normaliza a lista de fornecedores (ordenada, sem repetição). */
+const listaFornecedores = (f: FiltroRelatorioVendas) => [...new Set(f.fornecedorIds ?? [])].sort((a, b) => a - b);
 
 export function filtroVendasTexto(f: FiltroRelatorioVendas): string {
-  return CHAVES_FILTRO_VENDAS.filter(([, campo]) => f[campo]).map(([k, campo]) => `${k}:${f[campo]}`).join(";");
+  const partes: string[] = [];
+  if (f.produtoId) partes.push(`produto:${f.produtoId}`);
+  if (f.categoriaId) partes.push(`categoria:${f.categoriaId}`);
+  const forn = listaFornecedores(f);
+  if (forn.length === 1) partes.push(`fornecedor:${forn[0]}`);
+  if (forn.length > 1) partes.push(`fornecedores:${forn.join(",")}`);
+  if (f.colaboradorId) partes.push(`colaborador:${f.colaboradorId}`);
+  return partes.join(";");
 }
 
 function descreverFiltroVendas(
@@ -1085,7 +1100,9 @@ function descreverFiltroVendas(
     const [k, id] = parte.split(":");
     const n = Number(id);
     if (k === "produto") return `Produto: ${nomes.produtos.find((x) => x.id === n)?.nome ?? id}`;
-    if (k === "fornecedor") return `Fornecedor: ${nomes.fornecedores.find((x) => x.id === n)?.nome ?? id}`;
+    const nomeForn = (x: number) => (x === 0 ? "sem fornecedor" : nomes.fornecedores.find((y) => y.id === x)?.nome ?? String(x));
+    if (k === "fornecedor") return `Fornecedor: ${nomeForn(n)}`;
+    if (k === "fornecedores") return `Fornecedores: ${id.split(",").map((x) => nomeForn(Number(x))).join(", ")}`;
     if (k === "colaborador") return `Colaborador: ${nomes.pessoas.find((x) => x.id === n)?.nome ?? id}`;
     return `Categoria: ${nomes.categorias.find((x) => x.id === n)?.nome ?? id}`;
   }).join(" · ");
@@ -1094,8 +1111,9 @@ function descreverFiltroVendas(
 /** Vendas do período com os mesmos filtros do histórico (valores já sem devoluções). */
 export async function dadosVendas(db: DB, ator: Ator, p: Periodo, f: FiltroRelatorioVendas = {}) {
   exigirAdmin(ator);
-  const lista = await listarVendas(db, ator, { ...f, de: p.de, ate: p.ate, limite: 100000 });
-  const filtraItens = !!(f.produtoId || f.categoriaId || f.fornecedorId);
+  const fornecedorIds = listaFornecedores(f);
+  const lista = await listarVendas(db, ator, { produtoId: f.produtoId, categoriaId: f.categoriaId, colaboradorId: f.colaboradorId, fornecedorIds, de: p.de, ate: p.ate, limite: 100000 });
+  const filtraItens = !!(f.produtoId || f.categoriaId || fornecedorIds.length);
   const liquidoAtual = (i: { liquidoCents: number; quantidade: number; qtdDevolvida: number }) => i.liquidoCents - arred(i.liquidoCents * i.qtdDevolvida, i.quantidade);
   const linhas = [...lista].reverse().map((v) => {
     const itens = v.itens.filter((i) => !filtraItens || i.corresponde);

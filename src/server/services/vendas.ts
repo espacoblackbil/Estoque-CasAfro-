@@ -9,7 +9,7 @@
  *  - Idempotência: a mesma `chaveIdempotencia` nunca gera duas vendas.
  *  - Tudo em uma única transação: ou a venda inteira é gravada, ou nada.
  */
-import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "../db";
 import {
@@ -384,6 +384,8 @@ export interface FiltroVendas {
   produtoId?: number;
   /** Vendas com itens deste fornecedor (gravado no item na hora da venda). Só administradores. */
   fornecedorId?: number;
+  /** Vários fornecedores (0 = itens sem fornecedor). Só administradores. */
+  fornecedorIds?: number[];
   /** Vendas com produtos desta categoria (cadastro atual do produto). */
   categoriaId?: number;
   limite?: number;
@@ -396,7 +398,7 @@ export interface FiltroVendas {
  */
 export async function listarVendas(db: DB, ator: Ator, filtro: FiltroVendas = {}) {
   const admin = ehAdmin(ator);
-  if (!admin && filtro.fornecedorId) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
+  if (!admin && (filtro.fornecedorId || filtro.fornecedorIds?.length)) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
   const conds: SQL[] = [];
   if (filtro.de) conds.push(gte(vendas.dataEfetiva, filtro.de));
   if (filtro.ate) conds.push(lte(vendas.dataEfetiva, filtro.ate));
@@ -406,6 +408,14 @@ export async function listarVendas(db: DB, ator: Ator, filtro: FiltroVendas = {}
   const condItem: SQL[] = [];
   if (filtro.produtoId) condItem.push(eq(vendaItens.produtoId, filtro.produtoId));
   if (filtro.fornecedorId) condItem.push(eq(vendaItens.fornecedorId, filtro.fornecedorId));
+  if (filtro.fornecedorIds?.length) {
+    const ids = filtro.fornecedorIds.filter((x) => x > 0);
+    const semFornecedor = filtro.fornecedorIds.includes(0);
+    const partes: SQL[] = [];
+    if (ids.length) partes.push(inArray(vendaItens.fornecedorId, ids));
+    if (semFornecedor) partes.push(sql`${vendaItens.fornecedorId} is null`);
+    condItem.push(partes.length === 1 ? partes[0] : sql`(${or(...partes)})`);
+  }
   if (filtro.categoriaId) condItem.push(eq(produtos.categoriaId, filtro.categoriaId));
   if (condItem.length) {
     conds.push(sql`exists (select 1 from ${vendaItens} inner join ${produtos} on ${produtos.id} = ${vendaItens.produtoId} where ${vendaItens.vendaId} = ${vendas.id} and ${and(...condItem)})`);

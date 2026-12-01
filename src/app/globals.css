@@ -199,3 +199,6 @@ details[open] > summary { margin-bottom: 12px; }
 .login .cartao { width: 100%; max-width: 380px; }
 .login .marca { display: block; margin: 0 auto 8px; width: 240px; max-width: 80%; }
 .faixas { height: 12px; background: linear-gradient(var(--verde) 0 33%, var(--rosa) 33% 66%, var(--amarelo) 66%); border-radius: 6px; margin: 0 0 16px; }
+
+.grade-fornecedores { display: grid; gap: 6px 16px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.grade-fornecedores .check { min-height: 36px; }

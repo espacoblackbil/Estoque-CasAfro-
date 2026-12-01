@@ -249,6 +249,14 @@ const OUT = process.argv[2];
   assert.equal((await page.request.get(B + (await linhaVendas.locator("a:has-text('PDF')").getAttribute("href")))).status(), 200);
   etapa("relatório PDF de vendas filtrado por colaborador");
 
+  const formVendas2 = page.locator("form:has(button:has-text('Gerar PDF de vendas'))");
+  await formVendas2.locator("label:has-text('Ayo Cosméticos') input").check();
+  await formVendas2.locator("label:has-text('Sem fornecedor') input").check();
+  await formVendas2.locator("button:has-text('Gerar PDF de vendas')").click();
+  await resultado("relatório de vendas por fornecedores");
+  assert.match(await page.locator("tr", { hasText: "Relatório de vendas" }).first().textContent(), /Fornecedores: sem fornecedor, Ayo Cosméticos/);
+  etapa("relatório PDF de vendas com fornecedores escolhidos");
+
   // ── Reposição e lucro (administradora principal) ──
   await page.goto(B + "/reposicao?mes=2026-09&por=produto");
   const rep = nbsp(await page.textContent("main"));
