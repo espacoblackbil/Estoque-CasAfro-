@@ -85,8 +85,8 @@ export async function dadosFornecedor(db: DB, ator: Ator, fornecedorId: number, 
   exigirAdmin(ator);
   const [f] = await db.select().from(fornecedores).where(eq(fornecedores.id, fornecedorId));
   if (!f) throw new ErroNegocio("Fornecedor não encontrado.");
-  // Somente movimentações que geraram (ou estornaram) obrigação de repasse.
-  const linhas = await db
+  // Movimentações de consignado deste fornecedor que geraram (ou estornaram) repasse no período.
+  const movs = await db
     .select({
       id: movimentacoes.id,
       data: movimentacoes.dataEfetiva,
@@ -95,11 +95,14 @@ export async function dadosFornecedor(db: DB, ator: Ator, fornecedorId: number, 
       tipo: movimentacoes.tipo,
       classificacao: movimentacoes.classificacao,
       quantidade: sql<number>`(-${movimentacoes.quantidade})::int`,
-      repasseUnitarioCents: movimentacoes.repasseUnitarioCents,
       totalCents: movimentacoes.repasseTotalCents,
+      vendaItemId: movimentacoes.vendaItemId,
+      dataVenda: vendas.dataEfetiva,
     })
     .from(movimentacoes)
     .innerJoin(produtos, eq(produtos.id, movimentacoes.produtoId))
+    .leftJoin(vendaItens, eq(vendaItens.id, movimentacoes.vendaItemId))
+    .leftJoin(vendas, eq(vendas.id, vendaItens.vendaId))
     .where(and(
       eq(movimentacoes.fornecedorId, fornecedorId),
       eq(movimentacoes.modalidade, "consignado"),
@@ -110,24 +113,58 @@ export async function dadosFornecedor(db: DB, ator: Ator, fornecedorId: number, 
     ))
     .orderBy(asc(movimentacoes.dataEfetiva), asc(movimentacoes.id));
 
-  const origem = (t: string, c: string | null) =>
-    t === "venda" || t === "devolucao_venda" ? "vendas" : t === "consumo_interno" || c === "consumo_interno" ? "consumo" : "perdas";
-  const porOrigem = { vendas: 0, consumo: 0, perdas: 0 };
-  const mapa = new Map<string, { produto: string; quantidade: number; totalCents: number }>();
-  for (const l of linhas) {
-    porOrigem[origem(l.tipo, l.classificacao)] += l.totalCents;
-    const k = `${l.produtoId}`;
-    const atual = mapa.get(k) ?? { produto: l.produto, quantidade: 0, totalCents: 0 };
-    atual.quantidade += l.quantidade;
-    atual.totalCents += l.totalCents;
-    mapa.set(k, atual);
+  type Origem = "vendido" | "consumo" | "perdas";
+  const origem = (t: string, c: string | null): Origem =>
+    t === "venda" || t === "devolucao_venda" ? "vendido" : t === "consumo_interno" || c === "consumo_interno" ? "consumo" : "perdas";
+
+  // Devoluções de venda são abatidas da própria venda (não aparecem como linhas separadas).
+  const detalhe = new Map<string, { data: string; produtoId: number; produto: string; origem: Origem; quantidade: number; totalCents: number }>();
+  for (const m of movs) {
+    const o = origem(m.tipo, m.classificacao);
+    const data = o === "vendido" ? (m.dataVenda ?? m.data) : m.data;
+    const chave = `${data}|${m.produtoId}|${o}`;
+    const atual = detalhe.get(chave) ?? { data, produtoId: m.produtoId, produto: m.produto, origem: o, quantidade: 0, totalCents: 0 };
+    atual.quantidade += m.quantidade;
+    atual.totalCents += m.totalCents;
+    detalhe.set(chave, atual);
   }
-  const totalCents = linhas.reduce((a, l) => a + l.totalCents, 0);
+  const linhas = [...detalhe.values()]
+    .filter((l) => l.quantidade !== 0 || l.totalCents !== 0)
+    .sort((x, y) => x.data.localeCompare(y.data) || x.produto.localeCompare(y.produto, "pt-BR"));
+
+  const vazio = () => ({ vendidoQtd: 0, vendidoCents: 0, consumoQtd: 0, consumoCents: 0, perdasQtd: 0, perdasCents: 0, totalCents: 0 });
+  const porProdutoMapa = new Map<number, { produtoId: number; produto: string } & ReturnType<typeof vazio>>();
+  for (const l of linhas) {
+    const x = porProdutoMapa.get(l.produtoId) ?? { produtoId: l.produtoId, produto: l.produto, ...vazio() };
+    x[`${l.origem}Qtd`] += l.quantidade;
+    x[`${l.origem}Cents`] += l.totalCents;
+    x.totalCents += l.totalCents;
+    porProdutoMapa.set(l.produtoId, x);
+  }
+  const porProduto = [...porProdutoMapa.values()].sort((a, b) => a.produto.localeCompare(b.produto, "pt-BR"));
+  const soma = (k: keyof ReturnType<typeof vazio>) => porProduto.reduce((a, x) => a + x[k], 0);
+
+  // Estoque consignado deste fornecedor hoje (não é devido; retrato do momento, fora do hash).
+  const emEstoque = await db
+    .select({ produtoId: produtos.id, produto: produtos.nome, quantidade: produtos.quantidade, repasseCents: produtos.repasseCents })
+    .from(produtos)
+    .where(and(eq(produtos.fornecedorId, fornecedorId), eq(produtos.modalidade, "consignado"), gt(produtos.quantidade, 0)))
+    .orderBy(asc(produtos.nome));
+
   return {
     fornecedor: { id: f.id, nome: f.nome, documento: f.documento, telefone: f.telefone },
-    totais: { totalCents, vendasCents: porOrigem.vendas, consumoCents: porOrigem.consumo, perdasDanosCents: porOrigem.perdas, movimentacoes: linhas.length },
-    linhas: linhas.map((l) => ({ ...l, origem: rotuloMovimento(l.tipo, l.classificacao) })),
-    porProduto: [...mapa.values()].sort((a, b) => a.produto.localeCompare(b.produto, "pt-BR")),
+    totais: {
+      totalCents: soma("totalCents"),
+      vendasCents: soma("vendidoCents"),
+      consumoCents: soma("consumoCents"),
+      perdasDanosCents: soma("perdasCents"),
+      vendidoQtd: soma("vendidoQtd"),
+      consumoQtd: soma("consumoQtd"),
+      perdasQtd: soma("perdasQtd"),
+    },
+    porProduto,
+    linhas,
+    posicaoEstoque: emEstoque,
   };
 }
 
@@ -349,6 +386,20 @@ function blocosGeral(d: Awaited<ReturnType<typeof dadosGeral>>): Bloco[] {
 }
 
 function blocosFornecedor(d: Awaited<ReturnType<typeof dadosFornecedor>>): Bloco[] {
+  const t = d.totais;
+  const estoque = new Map(d.posicaoEstoque.map((e) => [e.produtoId, e]));
+  const nomes = new Map<number, string>([...d.porProduto.map((x) => [x.produtoId, x.produto] as const), ...d.posicaoEstoque.map((e) => [e.produtoId, e.produto] as const)]);
+  const ids = [...nomes.keys()].sort((a, b) => nomes.get(a)!.localeCompare(nomes.get(b)!, "pt-BR"));
+  const qtd = (n: number) => (n ? String(n) : "—");
+  const temPerdas = t.perdasQtd !== 0 || t.perdasDanosCents !== 0;
+  const colunas = [
+    { titulo: "Produto", largura: 3.6 },
+    { titulo: "Em estoque", largura: 1.3, alinhar: "right" as const },
+    { titulo: "Consumo int.", largura: 1.4, alinhar: "right" as const },
+    { titulo: "Vendido", largura: 1.2, alinhar: "right" as const },
+    ...(temPerdas ? [{ titulo: "Perda/dano", largura: 1.3, alinhar: "right" as const }] : []),
+    { titulo: "A pagar", largura: 1.8, alinhar: "right" as const },
+  ];
   return [
     {
       tipo: "paragrafo",
@@ -357,38 +408,68 @@ function blocosFornecedor(d: Awaited<ReturnType<typeof dadosFornecedor>>): Bloco
     {
       tipo: "kpis",
       itens: [
-        { rotulo: "Vendas", valor: R(d.totais.vendasCents) },
-        { rotulo: "Consumo interno", valor: R(d.totais.consumoCents) },
-        { rotulo: "Perdas e danos", valor: R(d.totais.perdasDanosCents) },
-        { rotulo: "Total devido ao fornecedor", valor: R(d.totais.totalCents), destaque: true },
+        { rotulo: `Vendido (${t.vendidoQtd} un)`, valor: R(t.vendasCents) },
+        { rotulo: `Consumo interno (${t.consumoQtd} un)`, valor: R(t.consumoCents) },
+        ...(temPerdas ? [{ rotulo: `Perdas e danos (${t.perdasQtd} un)`, valor: R(t.perdasDanosCents) }] : []),
+        { rotulo: "Total a pagar ao fornecedor", valor: R(t.totalCents), destaque: true },
       ],
     },
     {
       tipo: "tabela",
-      titulo: "Movimentações que geraram repasse",
+      titulo: "Resumo por produto (quantidades)",
+      colunas,
+      linhas: ids.map((id) => {
+        const x = d.porProduto.find((p) => p.produtoId === id);
+        return [
+          nomes.get(id)!,
+          qtd(estoque.get(id)?.quantidade ?? 0),
+          qtd(x?.consumoQtd ?? 0),
+          qtd(x?.vendidoQtd ?? 0),
+          ...(temPerdas ? [qtd(x?.perdasQtd ?? 0)] : []),
+          R(x?.totalCents ?? 0),
+        ];
+      }),
+      total: [
+        "Total",
+        String(d.posicaoEstoque.reduce((a, e) => a + e.quantidade, 0)),
+        String(t.consumoQtd),
+        String(t.vendidoQtd),
+        ...(temPerdas ? [String(t.perdasQtd)] : []),
+        R(t.totalCents),
+      ],
+      vazio: "Nenhum produto deste fornecedor com movimento ou em estoque.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Valores por produto",
       colunas: [
-        { titulo: "Data", largura: 1.5 },
+        { titulo: "Produto", largura: 3.6 },
+        { titulo: "Consumo interno", largura: 2, alinhar: "right" },
+        { titulo: "Vendido", largura: 2, alinhar: "right" },
+        ...(temPerdas ? [{ titulo: "Perda/dano", largura: 1.8, alinhar: "right" as const }] : []),
+        { titulo: "Total a pagar", largura: 2, alinhar: "right" },
+      ],
+      linhas: d.porProduto.map((x) => [x.produto, R(x.consumoCents), R(x.vendidoCents), ...(temPerdas ? [R(x.perdasCents)] : []), R(x.totalCents)]),
+      total: ["Total", R(t.consumoCents), R(t.vendasCents), ...(temPerdas ? [R(t.perdasDanosCents)] : []), R(t.totalCents)],
+      vazio: "Nada a pagar neste período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Detalhe por data",
+      colunas: [
+        { titulo: "Data", largura: 1.6 },
         { titulo: "Produto", largura: 4 },
-        { titulo: "Origem", largura: 3 },
+        { titulo: "Origem", largura: 2.2 },
         { titulo: "Qtd.", largura: 1, alinhar: "right" },
-        { titulo: "Repasse un.", largura: 1.8, alinhar: "right" },
         { titulo: "Total", largura: 1.8, alinhar: "right" },
       ],
-      linhas: d.linhas.map((l) => [formatarData(l.data), l.produto, l.origem, String(l.quantidade), R(l.repasseUnitarioCents), R(l.totalCents)]),
-      total: ["", "", "Total", String(d.linhas.reduce((a, l) => a + l.quantidade, 0)), "", R(d.totais.totalCents)],
-      vazio: "Nenhuma movimentação gerou repasse neste período.",
-    },
-    {
-      tipo: "tabela",
-      titulo: "Total por produto",
-      colunas: [{ titulo: "Produto", largura: 6 }, { titulo: "Quantidade", largura: 2, alinhar: "right" }, { titulo: "Total", largura: 2.4, alinhar: "right" }],
-      linhas: d.porProduto.map((x) => [x.produto, String(x.quantidade), R(x.totalCents)]),
-      total: ["Total geral devido", String(d.porProduto.reduce((a, x) => a + x.quantidade, 0)), R(d.totais.totalCents)],
+      linhas: d.linhas.map((l) => [formatarData(l.data), l.produto, l.origem === "vendido" ? "Venda" : l.origem === "consumo" ? "Consumo interno" : "Perda/dano", String(l.quantidade), R(l.totalCents)]),
+      vazio: "Nenhuma movimentação com valor a pagar neste período.",
     },
     {
       tipo: "paragrafo",
       suave: true,
-      texto: "Constam apenas movimentações com obrigação de pagamento ao fornecedor: vendas, consumo interno, perdas e danos de mercadoria consignada. Devoluções de venda aparecem como estorno. Devoluções de mercadoria não vendida ao fornecedor não geram repasse e não são listadas.",
+      texto: "\"Em estoque\" é a mercadoria consignada que está na CasAfro na data de emissão e não é devida. A pagar: vendas (já descontadas as devoluções de clientes), consumo interno e perdas/danos, pelo valor de repasse. Devoluções de mercadoria ao fornecedor não geram pagamento.",
     },
   ];
 }
@@ -481,8 +562,9 @@ const TITULOS: Record<TipoEmissao, string> = {
 export interface Alteracao { campo: string; antes: number; depois: number }
 
 function diferencas(antes: Record<string, number>, depois: Record<string, number>): Alteracao[] {
+  // compara só os indicadores existentes nas duas versões (um indicador novo não é retificação)
   return Object.keys(depois)
-    .filter((k) => antes?.[k] !== depois[k])
+    .filter((k) => antes && k in antes && antes[k] !== depois[k])
     .map((k) => ({ campo: k, antes: antes?.[k] ?? 0, depois: depois[k] }));
 }
 
@@ -531,9 +613,10 @@ export async function emitirRelatorio(
     if (ultima && ultima.hashDados === hash) return { emissao: ultima, nova: false };
 
     const versao = (ultima?.versao ?? 0) + 1;
-    // Retificação = o período já tinha terminado quando a versão anterior foi emitida e os dados mudaram.
-    // Se o período ainda estava em andamento, a nova versão é só uma atualização.
-    const retificado = !!ultima && hoje(ultima.emitidoEm) > p.ate;
+    // Retificação = o período já tinha terminado quando a versão anterior foi emitida e algum total mudou.
+    // Período em andamento, ou mudança só de apresentação/detalhe, gera apenas uma versão atualizada.
+    const totaisMudados = ultima ? diferencas((ultima.dados as { totais: Record<string, number> }).totais, dados.totais as Record<string, number>) : [];
+    const retificado = !!ultima && hoje(ultima.emitidoEm) > p.ate && totaisMudados.length > 0;
     let alteracoes: { totais: Alteracao[]; registros: unknown[] } | null = null;
     if (ultima && retificado) {
       const registros = await tx
@@ -543,7 +626,7 @@ export async function emitirRelatorio(
         .where(and(gt(auditoria.criadoEm, ultima.emitidoEm), gte(auditoria.dataEfetiva, p.de), lte(auditoria.dataEfetiva, p.ate)))
         .orderBy(asc(auditoria.id));
       alteracoes = {
-        totais: diferencas((ultima.dados as { totais: Record<string, number> }).totais, dados.totais as Record<string, number>),
+        totais: totaisMudados,
         registros: registros.map((r) => ({ ...r, criadoEm: r.criadoEm.toISOString() })),
       };
     }

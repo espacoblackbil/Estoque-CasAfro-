@@ -29,6 +29,7 @@ O roteiro `scripts/e2e.cjs` repete os fluxos principais no navegador (celular), 
 | §9 | Valores históricos não mudam com novos preços | colunas congeladas em `venda_itens`/`movimentacoes` | `m4` — critério 7 |
 | §3.2, §9 | Consultar custos, resultados e repasses por período | `src/app/(app)/financeiro` (usa `services/financeiro.ts`) | `m7`; `scripts/e2e.cjs` |
 | §10 | Dashboard | `financeiro.dashboard`, `src/app/(app)/page.tsx` | `m7` |
+| §11.2 | Fornecedor: em estoque × consumo interno × vendido, quantidades e total a pagar; devoluções abatidas | `relatorios.dadosFornecedor`, `blocosFornecedor` (D25) | `m8` — relatório do fornecedor; mudança só de formato |
 | §11.1–11.3 | PDFs geral, fornecedor, colaborador | `services/relatorios.ts`, `server/pdf/documento.ts` | `m8` — critério 10 |
 | §11.4 | Retificação com versões preservadas | `emitirRelatorio`, `relatorio_emissoes` | `m8` — critério 8 |
 | §12 | Central de Relatórios / fechamento | `relatorios.fechamento`, `src/app/(app)/relatorios` | `m8` |

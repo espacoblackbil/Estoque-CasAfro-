@@ -85,20 +85,33 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
     }
   });
 
-  it("relatório do fornecedor lista só o que gerou repasse, por origem", async () => {
+  it("relatório do fornecedor: estoque, consumo interno e vendido por produto; devolução de venda abatida da venda", async () => {
     const { emissao } = await emitirRelatorio(c.db, c.admin, { tipo: "fornecedor", escopoId: fornId, periodo: SET });
-    const dados = emissao.dados as { totais: Record<string, number>; linhas: { tipo: string; totalCents: number; quantidade: number }[] };
-    expect(dados.linhas.map((l) => l.tipo)).toEqual(["venda", "consumo_interno", "dano", "devolucao_venda"]);
-    expect(dados.linhas.some((l) => l.tipo === "devolucao_fornecedor" || l.tipo === "entrada")).toBe(false);
-    expect(dados.totais).toMatchObject({ vendasCents: 3000, consumoCents: 3000, perdasDanosCents: 3000, totalCents: 9000 });
+    const dados = emissao.dados as {
+      totais: Record<string, number>;
+      linhas: { data: string; origem: string; quantidade: number; totalCents: number }[];
+      porProduto: Record<string, unknown>[];
+      posicaoEstoque: { produto: string; quantidade: number }[];
+    };
+    // venda de 2 em 05/09 com 1 devolvida em 20/09 → 1 vendida, sem linha de devolução
+    expect(dados.linhas.map((l) => [l.data, l.origem, l.quantidade, l.totalCents])).toEqual([
+      ["2026-09-05", "vendido", 1, 3000],
+      ["2026-09-10", "consumo", 1, 3000],
+      ["2026-09-12", "perdas", 1, 3000],
+    ]);
+    expect(dados.totais).toEqual({ totalCents: 9000, vendasCents: 3000, consumoCents: 3000, perdasDanosCents: 3000, vendidoQtd: 1, consumoQtd: 1, perdasQtd: 1 });
+    expect(dados.porProduto).toEqual([{ produtoId: oleo, produto: "Óleo de Coco", vendidoQtd: 1, vendidoCents: 3000, consumoQtd: 1, consumoCents: 3000, perdasQtd: 1, perdasCents: 3000, totalCents: 9000 }]);
+    expect(dados.posicaoEstoque).toMatchObject([{ produto: "Óleo de Coco", quantidade: 5 }]); // 10 − 2 − 1 − 2 − 1 + 1
     if (temPdftotext) {
       const txt = textoDoPdf((await obterPdf(c.db, c.admin, emissao.id)).pdf);
       expect(txt).toContain("Prestação de contas ao fornecedor");
       expect(txt).toContain("Ayo Cosméticos");
+      expect(txt).toContain("Em estoque");
       expect(txt).toContain("Consumo interno");
-      expect(txt).toContain("Total geral devido");
+      expect(txt).toContain("TOTAL A PAGAR AO FORNECEDOR");
       expect(txt).toContain(brl(9000));
-      expect(txt).not.toContain("Devolução ao fornecedor");
+      expect(txt).not.toContain("Devolução de venda");
+      expect(txt).not.toContain("Devolução ao fornecedor (");
     }
   });
 
@@ -169,5 +182,24 @@ describe("M8 · versão nova de período em andamento não é retificação", ()
     const v2 = await emitirRelatorio(c.db, c.admin, { tipo: "geral", periodo: { de, ate } });
     expect(v1.emissao).toMatchObject({ versao: 1, retificado: false });
     expect(v2.emissao).toMatchObject({ versao: 2, retificado: false, alteracoes: null });
+  });
+});
+
+describe("M8 · mudança só de formato não é retificação", () => {
+  it("relatório de mês fechado com mesmos totais e formato novo: nova versão sem marca de retificado", async () => {
+    const c = await novoCenario();
+    const { relatorioEmissoes } = await import("@/server/db/schema");
+    const f = await salvarFornecedor(c.db, c.admin, { nome: "Floresça" });
+    const p = await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", fornecedorId: f.id, precoVendaCents: 5000, repasseCents: 3000 });
+    await registrarEntrada(c.db, c.admin, { produtoId: p.id, quantidade: 5, dataEfetiva: "2026-09-01" });
+    await registrarSaida(c.db, c.admin, { produtoId: p.id, tipo: "consumo_interno", quantidade: 1, dataEfetiva: "2026-09-10" });
+    // emissão antiga (formato anterior), feita depois do fim do período, com os mesmos totais
+    await c.db.insert(relatorioEmissoes).values({
+      tipo: "fornecedor", escopoId: f.id, inicio: "2026-09-01", fim: "2026-09-30", versao: 1, retificado: false,
+      hashDados: "formato-antigo", dados: { totais: { totalCents: 3000, vendasCents: 0, consumoCents: 3000, perdasDanosCents: 0, movimentacoes: 1 } },
+      pdfBase64: "", emitidoPor: c.admin.id, emitidoEm: new Date("2026-10-02T12:00:00Z"),
+    });
+    const r = await emitirRelatorio(c.db, c.admin, { tipo: "fornecedor", escopoId: f.id, periodo: { de: "2026-09-01", ate: "2026-09-30" } });
+    expect(r.emissao).toMatchObject({ versao: 2, retificado: false });
   });
 });
