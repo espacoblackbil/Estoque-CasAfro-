@@ -662,6 +662,8 @@ export interface FiltroUsoSalao {
   produtoId?: number;
   /** Só administradores. */
   fornecedorId?: number;
+  /** Vários fornecedores (0 = sem fornecedor). Só administradores. */
+  fornecedorIds?: number[];
   categoriaId?: number;
   /** Quem registrou a retirada (administradores; colaborador vê só as próprias). */
   usuarioId?: number;
@@ -674,7 +676,7 @@ export interface FiltroUsoSalao {
  */
 export async function listarUsoSalao(db: DB, ator: Ator, f: FiltroUsoSalao = {}) {
   const admin = ehAdmin(ator);
-  if (!admin && f.fornecedorId) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
+  if (!admin && (f.fornecedorId || f.fornecedorIds?.length)) throw new ErroPermissao("Filtro por fornecedor é restrito a administradores.");
   const conds: SQL[] = [eq(movimentacoes.tipo, "consumo_interno"), eq(movimentacoes.anulada, false)];
   if (f.de) conds.push(gte(movimentacoes.dataEfetiva, f.de));
   if (f.ate) conds.push(lte(movimentacoes.dataEfetiva, f.ate));
@@ -703,11 +705,13 @@ export async function listarUsoSalao(db: DB, ator: Ator, f: FiltroUsoSalao = {})
     .where(and(...conds))
     .orderBy(desc(movimentacoes.dataEfetiva), desc(movimentacoes.id));
 
+  const fornecedores = f.fornecedorIds?.length ? new Set(f.fornecedorIds) : null;
   const atende = (l: (typeof linhas)[number]) =>
     (!f.produtoId || l.produtoId === f.produtoId) &&
     (!f.fornecedorId || l.fornecedorId === f.fornecedorId) &&
+    (!fornecedores || fornecedores.has(l.fornecedorId ?? 0)) &&
     (!f.categoriaId || l.categoriaId === f.categoriaId);
-  const filtraItens = !!(f.produtoId || f.fornecedorId || f.categoriaId);
+  const filtraItens = !!(f.produtoId || f.fornecedorId || fornecedores || f.categoriaId);
 
   const grupos = new Map<string, { chave: string; retiradaId: number | null; dataEfetiva: string; registradoEm: Date; usuario: string; observacao: string | null; origem: "venda" | "estoque"; itens: typeof linhas }>();
   for (const l of linhas) {

@@ -54,15 +54,21 @@ describe("M7 · resultado financeiro e dashboard", () => {
       consumoInternoUnidades: 1,
       perdasDanosCents: 5000,
       perdasDanosUnidades: 2,
-      resultadoEstimadoCents: 10312 - 2000 - 3000 - 750 - 3000 - 5000,
+      usoSalaoCents: 3000,
+      faturamentoTotalCents: 10312 + 3000,
+      // o retirado para uso do salão entra como receita a preço de custo e como custo: não é prejuízo
+      resultadoEstimadoCents: 10312 + 3000 - 2000 - 3000 - 750 - 3000 - 5000,
       repasseDevidoTotalCents: 9000,
     });
   });
 
-  it("critério 3 — consumo interno de consignado gera repasse sem faturamento", async () => {
+  it("critério 3 — uso do salão de consignado gera repasse, sem venda a cliente; entra no faturamento a preço de custo (adendo A5)", async () => {
     const r = await apurarResultado(c.db, c.admin, { de: "2026-09-10", ate: "2026-09-10" });
     expect(r.receitaLiquidaCents).toBe(0);
     expect(r.faturamentoBrutoCents).toBe(0);
+    expect(r.usoSalaoCents).toBe(3000);
+    expect(r.faturamentoTotalCents).toBe(3000);
+    expect(r.resultadoEstimadoCents).toBe(0);
     expect(r.repasseDevidoTotalCents).toBe(3000);
     expect(r.consumoInternoCents).toBe(3000);
     expect(r.comissoesCents).toBe(0);

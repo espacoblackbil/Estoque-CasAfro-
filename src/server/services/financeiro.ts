@@ -93,7 +93,11 @@ export async function apurarResultado(db: DB, ator: Ator, periodo: Periodo) {
   const cmvProprio = v.cmv - d.custo + m.ajusteCusto;
   const repassesVendidos = v.repasse - d.repasse;
   const comissoes = v.comissao - d.comissao;
-  const resultado = receitaLiquida - cmvProprio - repassesVendidos - comissoes - m.consumo - m.perdas;
+  // Retirado para uso do salão: o salão "compra" pelo preço de custo (custo próprio / repasse consignado).
+  // Entra como receita e o mesmo valor como custo da mercadoria usada — não é prejuízo da operação com produtos.
+  const usoSalao = m.consumo;
+  const faturamentoTotal = receitaLiquida + usoSalao;
+  const resultado = faturamentoTotal - cmvProprio - repassesVendidos - comissoes - m.consumo - m.perdas;
 
   return {
     periodo: p,
@@ -107,6 +111,11 @@ export async function apurarResultado(db: DB, ator: Ator, periodo: Periodo) {
     faturamentoBrutoLiquidoDevCents: faturamentoBruto,
     descontosLiquidoDevCents: descontos,
     receitaLiquidaCents: receitaLiquida,
+    /** Retirado para uso do salão, a preço de custo (receita interna, sem comissão). */
+    usoSalaoCents: usoSalao,
+    usoSalaoUnidades: m.consumoQtd,
+    /** Vendas a clientes (líquidas) + retirado para uso do salão. */
+    faturamentoTotalCents: faturamentoTotal,
     cmvProprioCents: cmvProprio,
     ajusteCustoEstoqueNegativoCents: m.ajusteCusto,
     repassesVendidosCents: repassesVendidos,
@@ -324,8 +333,8 @@ export async function dashboard(db: DB, ator: Ator) {
   return {
     hoje: dia,
     mes,
-    faturamentoDia: { brutoCents: rDia.faturamentoBrutoLiquidoDevCents, liquidoCents: rDia.receitaLiquidaCents, vendas: rDia.quantidadeVendas },
-    faturamentoMes: { brutoCents: rMes.faturamentoBrutoLiquidoDevCents, liquidoCents: rMes.receitaLiquidaCents, vendas: rMes.quantidadeVendas },
+    faturamentoDia: { brutoCents: rDia.faturamentoBrutoLiquidoDevCents, liquidoCents: rDia.faturamentoTotalCents, vendas: rDia.quantidadeVendas, usoSalaoCents: rDia.usoSalaoCents },
+    faturamentoMes: { brutoCents: rMes.faturamentoBrutoLiquidoDevCents, liquidoCents: rMes.faturamentoTotalCents, vendas: rMes.quantidadeVendas, usoSalaoCents: rMes.usoSalaoCents },
     resultadoMesCents: rMes.resultadoEstimadoCents,
     resultadoMes: rMes,
     estoqueMinimo: cfg.estoqueMinimo,

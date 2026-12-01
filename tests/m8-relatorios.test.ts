@@ -67,7 +67,8 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
     expect(t.receitaLiquidaCents).toBe(v.liq - d.liq);
     expect(t.repasseDevidoTotalCents).toBe(m.rep);
     expect(t.repasseDevidoTotalCents).toBe(6000 + 3000 + 3000 - 3000); // venda + consumo + dano − devolução; devolução ao fornecedor = 0
-    expect(t.resultadoEstimadoCents).toBe(10312 - 2000 - 3000 - 750 - 3000 - 3000);
+    expect(t.resultadoEstimadoCents).toBe(10312 + 3000 - 2000 - 3000 - 750 - 3000 - 3000);
+    expect(t.faturamentoTotalCents).toBe(10312 + 3000);
 
     const { pdf, nome } = await obterPdf(c.db, c.admin, emissao.id);
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
@@ -139,7 +140,7 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
     expect(v2).toMatchObject({ versao: 3, retificado: true });
     const alt = v2.alteracoes as { totais: { campo: string; antes: number; depois: number }[]; registros: { acao: string; justificativa: string }[] };
     expect(alt.totais).toContainEqual({ campo: "perdasDanosCents", antes: 3000, depois: 6000 });
-    expect(alt.totais).toContainEqual({ campo: "resultadoEstimadoCents", antes: -1438, depois: -4438 });
+    expect(alt.totais).toContainEqual({ campo: "resultadoEstimadoCents", antes: 1562, depois: -1438 });
     expect(alt.registros.some((r) => r.acao === "corrigir_movimentacao" && r.justificativa.includes("2 frascos"))).toBe(true);
 
     // versão 1 continua intacta e disponível
@@ -153,7 +154,7 @@ describe("M8 · relatórios PDF, versões e retificação", () => {
       const txt = textoDoPdf((await obterPdf(c.db, c.admin, v2.id)).pdf);
       expect(txt).toContain("RELATÓRIO RETIFICADO");
       expect(txt).toContain("Eram 2 frascos danificados");
-      expect(txt).toContain(brl(-4438));
+      expect(txt).toContain(brl(-1438));
     }
   });
 

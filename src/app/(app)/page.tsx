@@ -45,8 +45,8 @@ export default async function Inicio({ searchParams }: { searchParams: BuscaPara
         <Link href="/vender" className="btn amarelo">＋ Nova venda</Link>
       </div>
       <div className="grade">
-        <div className="kpi verde"><div className="rotulo">Faturamento do dia</div><div className="valor">{R(d.faturamentoDia.liquidoCents)}</div><div className="detalhe">{d.faturamentoDia.vendas} venda(s) · bruto {R(d.faturamentoDia.brutoCents)}</div></div>
-        <div className="kpi"><div className="rotulo">Faturamento do mês</div><div className="valor">{R(d.faturamentoMes.liquidoCents)}</div><div className="detalhe">{d.faturamentoMes.vendas} venda(s) · bruto {R(d.faturamentoMes.brutoCents)}</div></div>
+        <div className="kpi verde"><div className="rotulo">Faturamento do dia</div><div className="valor">{R(d.faturamentoDia.liquidoCents)}</div><div className="detalhe">{d.faturamentoDia.vendas} venda(s){d.faturamentoDia.usoSalaoCents ? ` · inclui ${R(d.faturamentoDia.usoSalaoCents)} retirado para uso do salão` : ""}</div></div>
+        <div className="kpi"><div className="rotulo">Faturamento do mês</div><div className="valor">{R(d.faturamentoMes.liquidoCents)}</div><div className="detalhe">{d.faturamentoMes.vendas} venda(s){d.faturamentoMes.usoSalaoCents ? ` · inclui ${R(d.faturamentoMes.usoSalaoCents)} retirado para uso do salão` : ""}</div></div>
         <div className={`kpi ${d.resultadoMesCents >= 0 ? "amarelo" : "rosa"}`}><div className="rotulo">Resultado estimado do mês</div><div className="valor">{R(d.resultadoMesCents)}</div><div className="detalhe">operação com produtos</div></div>
       </div>
       {rep && (
@@ -90,11 +90,12 @@ export default async function Inicio({ searchParams }: { searchParams: BuscaPara
         <section className="cartao">
           <h2>Resultado do mês</h2>
           <div className="tabela-wrap"><table><tbody>
-            <tr><td>Receita líquida</td><td className="num">{R(d.resultadoMes.receitaLiquidaCents)}</td></tr>
+            <tr><td>Vendas a clientes</td><td className="num">{R(d.resultadoMes.receitaLiquidaCents)}</td></tr>
+            <tr><td>Retirado para uso do salão</td><td className="num">{R(d.resultadoMes.usoSalaoCents)}</td></tr>
             <tr><td>Custo próprios vendidos</td><td className="num">−{R(d.resultadoMes.cmvProprioCents)}</td></tr>
             <tr><td>Repasses consignados</td><td className="num">−{R(d.resultadoMes.repassesVendidosCents)}</td></tr>
             <tr><td>Comissões</td><td className="num">−{R(d.resultadoMes.comissoesCents)}</td></tr>
-            <tr><td>Consumo interno</td><td className="num">−{R(d.resultadoMes.consumoInternoCents)}</td></tr>
+            <tr><td>Custo do retirado para uso do salão</td><td className="num">−{R(d.resultadoMes.consumoInternoCents)}</td></tr>
             <tr><td>Perdas e danos</td><td className="num">−{R(d.resultadoMes.perdasDanosCents)}</td></tr>
           </tbody><tfoot><tr><td>Resultado estimado</td><td className="num">{R(d.resultadoMesCents)}</td></tr></tfoot></table></div>
           <p className="suave" style={{ marginTop: 8, fontSize: "0.8rem" }}>Não é o lucro líquido do salão: despesas gerais não estão incluídas.</p>

@@ -168,15 +168,19 @@ export function renderizarPdf(modelo: ModeloDocumento): Promise<Buffer> {
       const porLinha = 3;
       const gap = 8;
       const w = (largura - gap * (porLinha - 1)) / porLinha;
-      const h = 46;
       for (let i = 0; i < b.itens.length; i += porLinha) {
+        const linha = b.itens.slice(i, i + porLinha);
+        // rótulos longos quebram em mais de uma linha: a altura do cartão acompanha o maior rótulo da fileira
+        doc.font("Helvetica").fontSize(7.8);
+        const alturaRotulo = Math.max(...linha.map((k) => doc.heightOfString(k.rotulo.toUpperCase(), { width: w - 18 })));
+        const h = 8 + alturaRotulo + 6 + 16 + 8;
         garantirEspaco(h + gap);
         const y = doc.y;
-        b.itens.slice(i, i + porLinha).forEach((k, j) => {
+        linha.forEach((k, j) => {
           const x = MARGEM + j * (w + gap);
           doc.roundedRect(x, y, w, h, 5).fill(k.destaque ? CORES.verde : "#F4F6F3");
           doc.fillColor(CORES.suave).font("Helvetica").fontSize(7.8).text(k.rotulo.toUpperCase(), x + 9, y + 8, { width: w - 18 });
-          doc.fillColor(CORES.texto).font("Helvetica-Bold").fontSize(12.5).text(k.valor, x + 9, y + 22, { width: w - 18 });
+          doc.fillColor(CORES.texto).font("Helvetica-Bold").fontSize(12.5).text(k.valor, x + 9, y + 8 + alturaRotulo + 6, { width: w - 18 });
         });
         doc.y = y + h + gap;
       }

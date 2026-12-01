@@ -202,7 +202,7 @@ const OUT = process.argv[2];
   await shot("03-painel");
   await page.goto(B + "/financeiro?mes=2026-09");
   const fin = nbsp(await page.textContent("main"));
-  assert.match(fin, /Receita líquida\s*R\$ 45,00/);
+  assert.match(fin, /Faturamento total\s*R\$ 45,00/);
   assert.match(fin, /Ayo Cosméticos/);
   await shot("04-financeiro");
   etapa("tela Financeiro por período (setembro: receita R$ 45,00 e repasse ao fornecedor)");
@@ -306,7 +306,7 @@ const OUT = process.argv[2];
   etapa("colaboradora registra uso do salão com vários produtos de uma vez");
 
   await page.click("text=Ver retiradas");
-  await page.waitForSelector("h1:has-text('Uso do salão')");
+  await page.waitForSelector("h1:has-text('Retirado para uso do salão')");
   const retiradas = nbsp(await page.textContent("main"));
   assert.match(retiradas, /Hidratação da cliente Ana/);
   assert.match(retiradas, /2× Máscara Nutritiva 500g/);

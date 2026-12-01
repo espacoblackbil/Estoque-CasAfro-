@@ -454,3 +454,19 @@ ajustando a quantidade de cada um sem sair da lista de produtos.
 A tela de venda deverá permitir registrar a saída de um ou mais produtos retirados para uso do salão
 (consumo interno). **Administradores e colaboradores** podem registrar essa retirada (amplia o §3.3);
 fica gravado quem retirou. Colaboradores continuam sem acesso a custos e lançam apenas na data de hoje.
+
+## Adendo — Versão 1.3 (solicitado pela CasAfro em 01/12/2026)
+
+### A5. Retirado para uso do salão conta como venda a preço de custo
+
+O produto retirado para uso do salão saiu do estoque e deve ser tratado como uma **venda ao salão**, com o nome
+**"Retirado para uso do salão"**:
+
+- valor: **preço de custo** (produto próprio: custo; consignado: valor de repasse ao fornecedor);
+- entra no **faturamento** (Painel, Financeiro, Reposição e lucro, relatório geral) e no **relatório de vendas**,
+  separado das vendas a clientes;
+- **não gera comissão**;
+- continua gerando o repasse ao fornecedor quando o produto é consignado.
+
+Este adendo altera o critério 3 da seção 17: o consumo interno de consignado continua gerando repasse e não é venda
+a cliente, mas passa a compor o faturamento total pelo valor de custo.

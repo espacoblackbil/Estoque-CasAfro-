@@ -52,6 +52,7 @@ O roteiro `scripts/e2e.cjs` repete os fluxos principais no navegador (celular), 
 | — | Relatório PDF de uso do salão (filtros; incluído no fechamento) | `relatorios.dadosUsoSalao`, `emitirRelatorio` tipo `uso_salao` | `m10` — relatório PDF; `m8` — fechamento; `scripts/e2e.cjs` |
 | — | Histórico de uso do salão (aba em Vendas) com os mesmos filtros; colaborador vê só as suas, sem valores | `estoque.listarUsoSalao` | `m10` — histórico; `scripts/e2e.cjs` |
 | — | Histórico de vendas com produtos e filtros por produto, fornecedor, categoria, colaborador e datas | `vendas.listarVendas` (`FiltroVendas`), `src/app/(app)/vendas` | `m11` — filtros (colaborador sem filtro de fornecedor); `scripts/e2e.cjs` |
+| A5 | Retirado para uso do salão como venda a preço de custo (faturamento, relatório de vendas, sem comissão) | `financeiro.apurarResultado` (`usoSalaoCents`, `faturamentoTotalCents`), `relatorios.dadosVendas`, `reposicao` | `m7` — resultado e critério 3; `m9` — reposição; `m11` — relatório de vendas com uso do salão |
 
 ## Critérios mínimos de funcionamento (§17)
 
@@ -59,7 +60,7 @@ O roteiro `scripts/e2e.cjs` repete os fluxos principais no navegador (celular), 
 |---|---|---|
 | 1 | Venda com múltiplos produtos e pagamento dividido | `m4-vendas-comissoes` › critério 1 |
 | 2 | Descontos com comissões e repasses corretos | `m4-vendas-comissoes` › critério 2 |
-| 3 | Consumo interno de consignado: repasse sem faturamento | `m7-financeiro` › critério 3 |
+| 3 | Consumo interno de consignado: repasse sem venda a cliente (no faturamento a preço de custo, adendo A5) | `m7-financeiro` › critério 3 |
 | 4 | Perdas, danos e diferenças de inventário | `m3-estoque` › consumo/perda/dano; divergência de inventário |
 | 5 | Venda com estoque negativo e regularização | `m3-estoque` › estoque negativo; `m4` › critério 5 |
 | 6 | Cancelar venda com comissão já paga | `m4-vendas-comissoes` › critério 6 |

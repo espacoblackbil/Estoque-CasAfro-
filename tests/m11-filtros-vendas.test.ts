@@ -66,12 +66,12 @@ describe("M11 · relatório PDF de vendas com filtros", () => {
     const SET = { de: "2026-09-01", ate: "2026-09-30" };
 
     const geral = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET });
-    expect((geral.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 3000 + 5000 + 3000 });
+    expect((geral.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 3000 + 5000 + 3000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 3000 + 5000 + 3000 });
     const carla = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { colaboradorId: c.colab.id } });
     expect(carla.emissao.filtro).toBe(`colaborador:${c.colab.id}`);
-    expect((carla.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 2, liquidoCents: 8000 });
+    expect((carla.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 2, liquidoCents: 8000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 8000 });
     const gelBia = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { produtoId: gel, colaboradorId: c.colab2.id } });
-    expect((gelBia.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000 });
+    expect((gelBia.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 3000 });
     expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === gelBia.emissao.id)?.escopo).toBe("Produto: Gel · Colaborador: Bia Colab");
     await expect(emitirRelatorio(c.db, c.colab, { tipo: "vendas", periodo: SET })).rejects.toThrow("permissão");
     expect((await obterPdf(c.db, c.admin, carla.emissao.id)).nome).toBe(`casafro-vendas-colaborador-${c.colab.id}-2026-09-01_2026-09-30-v1.pdf`);
@@ -106,11 +106,11 @@ describe("M11 · relatório de vendas por vários fornecedores", () => {
     const totais = async (fornecedorIds: number[]) =>
       ((await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds } })).emissao.dados as { totais: unknown }).totais;
 
-    expect(await totais([])).toEqual({ vendas: 2, unidades: 6, liquidoCents: 10500 });
-    expect(await totais([floresca])).toEqual({ vendas: 2, unidades: 3, liquidoCents: 6000 });
+    expect(await totais([])).toEqual({ vendas: 2, unidades: 6, liquidoCents: 10500, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 10500 });
+    expect(await totais([floresca])).toEqual({ vendas: 2, unidades: 3, liquidoCents: 6000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 6000 });
     // todos menos a Floresça, incluindo os próprios sem fornecedor
-    expect(await totais([cafe, garage, 0])).toEqual({ vendas: 1, unidades: 3, liquidoCents: 4500 });
-    expect(await totais([0])).toEqual({ vendas: 1, unidades: 1, liquidoCents: 500 });
+    expect(await totais([cafe, garage, 0])).toEqual({ vendas: 1, unidades: 3, liquidoCents: 4500, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 4500 });
+    expect(await totais([0])).toEqual({ vendas: 1, unidades: 1, liquidoCents: 500, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 500 });
     const r = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds: [garage, cafe, 0, cafe] } });
     expect(r).toMatchObject({ nova: true, emissao: { versao: 2, filtro: `fornecedores:0,${cafe},${garage}` } }); // mesma seleção (em outra ordem) = mesmo relatório, nova versão
     expect((await listarEmissoes(c.db, c.admin)).find((e) => e.id === r.emissao.id)?.escopo).toBe("Fornecedores: sem fornecedor, Café Bem Bom, Garage");
@@ -129,8 +129,40 @@ describe("M11 · gerar de novo depois de novas vendas", () => {
     const v1 = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: { de, ate } });
     await registrarVenda(c.db, c.colab, { chaveIdempotencia: "de-novo-venda-2", colaboradorId: c.colab.id, itens: [{ produtoId: gel, quantidade: 2 }], pagamentos: [{ forma: "pix", valorCents: 6000 }] });
     const v2 = await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: { de, ate } });
-    expect((v1.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000 });
+    expect((v1.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 3000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 3000 });
     expect(v2.emissao).toMatchObject({ versao: 2, retificado: false });
-    expect((v2.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 9000 });
+    expect((v2.emissao.dados as { totais: unknown }).totais).toEqual({ vendas: 2, unidades: 3, liquidoCents: 9000, usoSalaoUnidades: 0, usoSalaoCents: 0, totalCents: 9000 });
+  });
+});
+
+describe("M11 · relatório de vendas inclui o retirado para uso do salão", () => {
+  it("a preço de custo, sem comissão, com os mesmos filtros, somado ao total", async () => {
+    const c = await novoCenario();
+    const { emitirRelatorio } = await import("@/server/services/relatorios");
+    const { registrarUsoSalao } = await import("@/server/services/estoque");
+    const { extratoComissoes } = await import("@/server/services/comissoes");
+    const flor = (await salvarFornecedor(c.db, c.admin, { nome: "Floresça" })).id;
+    const cafe = (await salvarFornecedor(c.db, c.admin, { nome: "Café Bem Bom" })).id;
+    const oleo = (await criarProduto(c.db, c.admin, { nome: "Óleo", modalidade: "consignado", fornecedorId: flor, precoVendaCents: 5000, repasseCents: 3000, comissaoBps: 1000 })).id;
+    const cafePo = (await criarProduto(c.db, c.admin, { nome: "Café", modalidade: "consignado", fornecedorId: cafe, precoVendaCents: 1000, repasseCents: 600, comissaoBps: 1000 })).id;
+    const gel = (await criarProduto(c.db, c.admin, { nome: "Gel", modalidade: "proprio", precoVendaCents: 3500, custoCents: 1500, comissaoBps: 1000 })).id;
+    for (const id of [oleo, cafePo, gel]) await registrarEntrada(c.db, c.admin, { produtoId: id, quantidade: 10, dataEfetiva: "2026-09-01" });
+    await registrarVenda(c.db, c.admin, { chaveIdempotencia: "rel-salao-venda-1", colaboradorId: c.colab.id, dataEfetiva: "2026-09-05", itens: [{ produtoId: oleo, quantidade: 1 }], pagamentos: [{ forma: "pix", valorCents: 5000 }] });
+    await registrarUsoSalao(c.db, c.admin, { chaveIdempotencia: "rel-salao-uso-1", dataEfetiva: "2026-09-06", itens: [{ produtoId: oleo, quantidade: 2 }, { produtoId: cafePo, quantidade: 3 }, { produtoId: gel, quantidade: 1 }] });
+    const SET = { de: "2026-09-01", ate: "2026-09-30" };
+
+    const geral = (await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET })).emissao.dados as { totais: unknown; usoSalaoPorProduto: unknown };
+    expect(geral.totais).toEqual({ vendas: 1, unidades: 1, liquidoCents: 5000, usoSalaoUnidades: 6, usoSalaoCents: 2 * 3000 + 3 * 600 + 1500, totalCents: 5000 + 9300 });
+    expect(geral.usoSalaoPorProduto).toEqual([
+      { nome: "Café", unidades: 3, valorCents: 1800 },
+      { nome: "Óleo", unidades: 2, valorCents: 6000 },
+      { nome: "Gel", unidades: 1, valorCents: 1500 },
+    ]);
+    // todos menos a Floresça
+    const semFlor = (await emitirRelatorio(c.db, c.admin, { tipo: "vendas", periodo: SET, filtroVendas: { fornecedorIds: [cafe, 0] } })).emissao.dados as { totais: unknown };
+    expect(semFlor.totais).toEqual({ vendas: 0, unidades: 0, liquidoCents: 0, usoSalaoUnidades: 4, usoSalaoCents: 1800 + 1500, totalCents: 3300 });
+    // sem comissão no uso do salão
+    expect((await extratoComissoes(c.db, c.admin, c.colab.id)).geradoCents).toBe(500);
+    expect((await extratoComissoes(c.db, c.admin, c.admin.id)).geradoCents).toBe(0);
   });
 });

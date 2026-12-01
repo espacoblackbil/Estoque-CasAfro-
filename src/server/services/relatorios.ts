@@ -53,6 +53,8 @@ export async function dadosGeral(db: DB, ator: Ator, p: Periodo) {
       descontosCents: resultado.descontosCents,
       devolucoesCents: resultado.devolucoesCents,
       receitaLiquidaCents: resultado.receitaLiquidaCents,
+      usoSalaoCents: resultado.usoSalaoCents,
+      faturamentoTotalCents: resultado.faturamentoTotalCents,
       cmvProprioCents: resultado.cmvProprioCents,
       repassesVendidosCents: resultado.repassesVendidosCents,
       comissoesCents: resultado.comissoesCents,
@@ -290,7 +292,7 @@ function blocosGeral(d: Awaited<ReturnType<typeof dadosGeral>>): Bloco[] {
       tipo: "kpis",
       itens: [
         { rotulo: "Faturamento bruto", valor: R(r.faturamentoBrutoCents) },
-        { rotulo: "Receita líquida de vendas", valor: R(r.receitaLiquidaCents), destaque: true },
+        { rotulo: "Faturamento total (vendas + salão)", valor: R(r.faturamentoTotalCents), destaque: true },
         { rotulo: "Resultado estimado", valor: R(r.resultadoEstimadoCents), destaque: true },
         { rotulo: "Vendas registradas", valor: String(r.quantidadeVendas) },
         { rotulo: "Unidades vendidas (líquidas)", valor: String(r.unidadesVendidas) },
@@ -305,14 +307,16 @@ function blocosGeral(d: Awaited<ReturnType<typeof dadosGeral>>): Bloco[] {
         ["Faturamento bruto", R(r.faturamentoBrutoCents), ""],
         ["(−) Descontos concedidos", R(-r.descontosCents), ""],
         ["(−) Devoluções e cancelamentos (líquido)", R(-r.devolucoesCents), ""],
-        ["= Receita líquida de vendas", R(r.receitaLiquidaCents), pct(r.receitaLiquidaCents, r.receitaLiquidaCents)],
-        ["(−) Custo das mercadorias próprias vendidas", R(-r.cmvProprioCents), pct(r.cmvProprioCents, r.receitaLiquidaCents)],
-        ["(−) Repasses de consignados vendidos", R(-r.repassesVendidosCents), pct(r.repassesVendidosCents, r.receitaLiquidaCents)],
-        ["(−) Comissões geradas", R(-r.comissoesCents), pct(r.comissoesCents, r.receitaLiquidaCents)],
-        ["(−) Consumo interno", R(-r.consumoInternoCents), pct(r.consumoInternoCents, r.receitaLiquidaCents)],
-        ["(−) Perdas e danos", R(-r.perdasDanosCents), pct(r.perdasDanosCents, r.receitaLiquidaCents)],
+        ["= Receita líquida de vendas a clientes", R(r.receitaLiquidaCents), pct(r.receitaLiquidaCents, r.faturamentoTotalCents)],
+        ["(+) Retirado para uso do salão (a preço de custo)", R(r.usoSalaoCents), pct(r.usoSalaoCents, r.faturamentoTotalCents)],
+        ["= Faturamento total", R(r.faturamentoTotalCents), pct(r.faturamentoTotalCents, r.faturamentoTotalCents)],
+        ["(−) Custo das mercadorias próprias vendidas", R(-r.cmvProprioCents), pct(r.cmvProprioCents, r.faturamentoTotalCents)],
+        ["(−) Repasses de consignados vendidos", R(-r.repassesVendidosCents), pct(r.repassesVendidosCents, r.faturamentoTotalCents)],
+        ["(−) Comissões geradas", R(-r.comissoesCents), pct(r.comissoesCents, r.faturamentoTotalCents)],
+        ["(−) Custo do retirado para uso do salão", R(-r.consumoInternoCents), pct(r.consumoInternoCents, r.faturamentoTotalCents)],
+        ["(−) Perdas e danos", R(-r.perdasDanosCents), pct(r.perdasDanosCents, r.faturamentoTotalCents)],
       ],
-      total: ["= Resultado estimado da operação com produtos", R(r.resultadoEstimadoCents), pct(r.resultadoEstimadoCents, r.receitaLiquidaCents)],
+      total: ["= Resultado estimado da operação com produtos", R(r.resultadoEstimadoCents), pct(r.resultadoEstimadoCents, r.faturamentoTotalCents)],
     },
     {
       tipo: "paragrafo",
@@ -337,7 +341,7 @@ function blocosGeral(d: Awaited<ReturnType<typeof dadosGeral>>): Bloco[] {
     {
       tipo: "kpis",
       itens: [
-        { rotulo: "Consumo interno", valor: `${r.consumoInternoUnidades} un · ${R(r.consumoInternoCents)}` },
+        { rotulo: "Retirado para uso do salão", valor: `${r.consumoInternoUnidades} un · ${R(r.consumoInternoCents)}` },
         { rotulo: "Perdas e danos", valor: `${r.perdasDanosUnidades} un · ${R(r.perdasDanosCents)}` },
         { rotulo: "Entradas (a custo)", valor: `${d.totais.entradasUnidades} un · ${R(d.totais.entradasValorCents)}` },
       ],
@@ -578,7 +582,8 @@ const ROTULO_CAMPO: Record<string, string> = {
   estornosCents: "Estornos", ajustesNegativosCents: "Ajustes negativos", pagoCents: "Pago", saldoPendenteCents: "Saldo pendente",
   geradoCents: "Comissões geradas",
   retiradas: "Retiradas", unidades: "Unidades", valorCents: "Valor a custo/repasse",
-  vendas: "Vendas", liquidoCents: "Valor líquido vendido",
+  faturamentoTotalCents: "Faturamento total",
+  vendas: "Vendas", liquidoCents: "Valor líquido vendido", usoSalaoCents: "Retirado para uso do salão", usoSalaoUnidades: "Unidades retiradas para o salão",
 };
 
 function fmtCampo(campo: string, v: number) {
@@ -1150,13 +1155,33 @@ export async function dadosVendas(db: DB, ator: Ator, p: Periodo, f: FiltroRelat
     db.select({ id: usuarios.id, nome: usuarios.nome }).from(usuarios),
     db.select({ id: produtos.id, nome: produtos.nome }).from(produtos),
   ]);
+  // Retirado para uso do salão (a preço de custo), com os mesmos filtros; "colaborador" = quem retirou.
+  const retiradas = await listarUsoSalao(db, ator, { de: p.de, ate: p.ate, produtoId: f.produtoId, categoriaId: f.categoriaId, fornecedorIds, usuarioId: f.colaboradorId });
+  const usoSalao = retiradas
+    .flatMap((r) => r.itens.filter((i) => i.corresponde).map((i) => ({ data: r.dataEfetiva, usuario: r.usuario, produto: i.produto, quantidade: i.quantidade, valorCents: i.valorCents ?? 0 })))
+    .sort((x, y) => x.data.localeCompare(y.data) || x.produto.localeCompare(y.produto, "pt-BR"));
+  const usoPorProduto = new Map<string, { nome: string; unidades: number; valorCents: number }>();
+  for (const u of usoSalao) {
+    const x = usoPorProduto.get(u.produto) ?? { nome: u.produto, unidades: 0, valorCents: 0 };
+    x.unidades += u.quantidade;
+    x.valorCents += u.valorCents;
+    usoPorProduto.set(u.produto, x);
+  }
+  const vendasLiquido = linhas.reduce((a, l) => a + l.liquidoCents, 0);
+  const usoSalaoCents = usoSalao.reduce((a, u) => a + u.valorCents, 0);
+
   return {
     escopo: descreverFiltroVendas(filtroVendasTexto(f), { categorias: cats, fornecedores: forn, pessoas: pess, produtos: prods }),
     totais: {
       vendas: linhas.filter((l) => l.unidades > 0).length,
       unidades: linhas.reduce((a, l) => a + l.unidades, 0),
-      liquidoCents: linhas.reduce((a, l) => a + l.liquidoCents, 0),
+      liquidoCents: vendasLiquido,
+      usoSalaoUnidades: usoSalao.reduce((a, u) => a + u.quantidade, 0),
+      usoSalaoCents,
+      totalCents: vendasLiquido + usoSalaoCents,
     },
+    usoSalao,
+    usoSalaoPorProduto: [...usoPorProduto.values()].sort((a, b) => b.unidades - a.unidades || a.nome.localeCompare(b.nome, "pt-BR")),
     porColaborador: [...porColaborador.values()].sort((a, b) => b.liquidoCents - a.liquidoCents),
     porProduto: [...porProduto.values()].sort((a, b) => b.unidades - a.unidades || a.nome.localeCompare(b.nome, "pt-BR")),
     linhas,
@@ -1167,35 +1192,43 @@ const SITUACAO_VENDA: Record<string, string> = { ativa: "", cancelada: " (cancel
 
 function blocosVendas(d: Awaited<ReturnType<typeof dadosVendas>>): Bloco[] {
   const t = d.totais;
-  return [
-    { tipo: "paragrafo", texto: `Escopo: ${d.escopo}. Valores líquidos (com descontos), já descontadas as devoluções.` },
+  const blocos: Bloco[] = [
+    { tipo: "paragrafo", texto: `Escopo: ${d.escopo}. Vendas a clientes com valores líquidos (com descontos), já descontadas as devoluções. "Retirado para uso do salão" a preço de custo, sem comissão.` },
     {
       tipo: "kpis",
       itens: [
-        { rotulo: "Vendas", valor: String(t.vendas) },
-        { rotulo: "Unidades vendidas", valor: String(t.unidades) },
-        { rotulo: "Valor líquido", valor: R(t.liquidoCents), destaque: true },
+        { rotulo: `Vendas a clientes (${t.unidades} un)`, valor: R(t.liquidoCents) },
+        { rotulo: `Retirado para uso do salão (${t.usoSalaoUnidades} un)`, valor: R(t.usoSalaoCents) },
+        { rotulo: "Total", valor: R(t.totalCents), destaque: true },
       ],
     },
     {
       tipo: "tabela",
-      titulo: "Por colaborador",
+      titulo: "Vendas a clientes por colaborador",
       colunas: [{ titulo: "Colaborador", largura: 5 }, { titulo: "Vendas", largura: 1.4, alinhar: "right" }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
-      linhas: d.porColaborador.map((x) => [x.nome, String(x.vendas), String(x.unidades), R(x.liquidoCents)]),
+      linhas: d.porColaborador.filter((x) => x.unidades > 0).map((x) => [x.nome, String(x.vendas), String(x.unidades), R(x.liquidoCents)]),
       total: ["Total", String(t.vendas), String(t.unidades), R(t.liquidoCents)],
-      vazio: "Nenhuma venda no período.",
+      vazio: "Nenhuma venda a clientes no período.",
     },
     {
       tipo: "tabela",
-      titulo: "Por produto",
+      titulo: "Vendas a clientes por produto",
       colunas: [{ titulo: "Produto", largura: 6 }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
       linhas: d.porProduto.map((x) => [x.nome, String(x.unidades), R(x.liquidoCents)]),
       total: ["Total", String(t.unidades), R(t.liquidoCents)],
-      vazio: "Nenhuma venda no período.",
+      vazio: "Nenhuma venda a clientes no período.",
     },
     {
       tipo: "tabela",
-      titulo: "Vendas detalhadas",
+      titulo: "Retirado para uso do salão (a preço de custo)",
+      colunas: [{ titulo: "Produto", largura: 6 }, { titulo: "Unidades", largura: 1.6, alinhar: "right" }, { titulo: "Valor", largura: 2.2, alinhar: "right" }],
+      linhas: d.usoSalaoPorProduto.map((x) => [x.nome, String(x.unidades), R(x.valorCents)]),
+      total: ["Total", String(t.usoSalaoUnidades), R(t.usoSalaoCents)],
+      vazio: "Nada retirado para uso do salão no período.",
+    },
+    {
+      tipo: "tabela",
+      titulo: "Vendas a clientes detalhadas",
       colunas: [
         { titulo: "Data", largura: 1.5 },
         { titulo: "Venda", largura: 1 },
@@ -1204,8 +1237,18 @@ function blocosVendas(d: Awaited<ReturnType<typeof dadosVendas>>): Bloco[] {
         { titulo: "Produtos", largura: 4.2 },
         { titulo: "Valor", largura: 1.6, alinhar: "right" },
       ],
-      linhas: d.linhas.map((l) => [formatarData(l.data), `#${l.venda}${SITUACAO_VENDA[l.situacao] ?? ""}`, l.colaborador, l.cliente, l.produtos, R(l.liquidoCents)]),
-      vazio: "Nenhuma venda no período.",
+      // vendas totalmente canceladas/devolvidas ou convertidas em uso do salão não entram na lista
+      linhas: d.linhas.filter((l) => l.unidades > 0).map((l) => [formatarData(l.data), `#${l.venda}${SITUACAO_VENDA[l.situacao] ?? ""}`, l.colaborador, l.cliente, l.produtos, R(l.liquidoCents)]),
+      vazio: "Nenhuma venda a clientes no período.",
     },
   ];
+  if (d.usoSalao.length) {
+    blocos.push({
+      tipo: "tabela",
+      titulo: "Retirado para uso do salão — detalhado",
+      colunas: [{ titulo: "Data", largura: 1.5 }, { titulo: "Quem retirou", largura: 2.4 }, { titulo: "Produto", largura: 4 }, { titulo: "Qtd.", largura: 1, alinhar: "right" }, { titulo: "Valor", largura: 1.6, alinhar: "right" }],
+      linhas: d.usoSalao.map((u) => [formatarData(u.data), u.usuario, u.produto, String(u.quantidade), R(u.valorCents)]),
+    });
+  }
+  return blocos;
 }

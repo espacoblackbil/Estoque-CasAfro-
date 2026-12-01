@@ -103,7 +103,7 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
       <Mensagens ok={ok} erro={erro ?? erroFiltro} />
       <div className="cabecalho-pagina">
         <div>
-          <h1>{salao ? "Uso do salão" : admin ? "Vendas" : "Minhas vendas"}</h1>
+          <h1>{salao ? "Retirado para uso do salão" : admin ? "Vendas" : "Minhas vendas"}</h1>
           <p className="suave">
             {formatarData(filtro.de)} a {formatarData(filtro.ate)} ·{" "}
             {salao
@@ -115,8 +115,8 @@ export default async function Vendas({ searchParams }: { searchParams: BuscaPara
       </div>
 
       <div className="modos" role="tablist" aria-label="Histórico" style={{ marginBottom: 16 }}>
-        <Link role="tab" aria-selected={!salao} className={`modo-link ${!salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "")}`}>🛒 Vendas</Link>
-        <Link role="tab" aria-selected={salao} className={`modo-link ${salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "salao")}`}>✂ Uso do salão</Link>
+        <Link role="tab" aria-selected={!salao} className={`modo-link ${!salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "")}`}>🛒 Vendas a clientes</Link>
+        <Link role="tab" aria-selected={salao} className={`modo-link ${salao ? "ativo" : ""}`} href={`/vendas?${qsFiltros(filtro, "salao")}`}>✂ Retirado p/ salão</Link>
       </div>
 
       <details className="cartao" open={filtraItens || !!s("de") || !!s("colaborador")}>

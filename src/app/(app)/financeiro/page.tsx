@@ -37,11 +37,13 @@ export default async function Financeiro({ searchParams }: { searchParams: Busca
     ["Faturamento bruto", r.faturamentoBrutoCents],
     ["(−) Descontos concedidos", -r.descontosCents],
     ["(−) Devoluções e cancelamentos", -r.devolucoesCents],
-    ["= Receita líquida de vendas", r.receitaLiquidaCents, true],
+    ["= Receita líquida de vendas a clientes", r.receitaLiquidaCents, true],
+    ["(+) Retirado para uso do salão (a preço de custo)", r.usoSalaoCents],
+    ["= Faturamento total", r.faturamentoTotalCents, true],
     ["(−) Custo das mercadorias próprias vendidas", -r.cmvProprioCents],
     ["(−) Repasses de consignados vendidos", -r.repassesVendidosCents],
     ["(−) Comissões geradas", -r.comissoesCents],
-    ["(−) Consumo interno", -r.consumoInternoCents],
+    ["(−) Custo do retirado para uso do salão", -r.consumoInternoCents],
     ["(−) Perdas e danos", -r.perdasDanosCents],
   ];
 
@@ -59,7 +61,7 @@ export default async function Financeiro({ searchParams }: { searchParams: Busca
       </form>
 
       <div className="grade">
-        <div className="kpi verde"><div className="rotulo">Receita líquida</div><div className="valor">{R(r.receitaLiquidaCents)}</div><div className="detalhe">{r.quantidadeVendas} venda(s) · {r.unidadesVendidas} un</div></div>
+        <div className="kpi verde"><div className="rotulo">Faturamento total</div><div className="valor">{R(r.faturamentoTotalCents)}</div><div className="detalhe">vendas {R(r.receitaLiquidaCents)} ({r.quantidadeVendas} venda(s)) · retirado para uso do salão {R(r.usoSalaoCents)}</div></div>
         <div className={`kpi ${r.resultadoEstimadoCents >= 0 ? "amarelo" : "rosa"}`}><div className="rotulo">Resultado estimado</div><div className="valor">{R(r.resultadoEstimadoCents)}</div></div>
         <div className="kpi"><div className="rotulo">Devido a fornecedores</div><div className="valor">{R(r.repasseDevidoTotalCents)}</div></div>
       </div>

@@ -58,7 +58,7 @@ export default async function Reposicao({ searchParams }: { searchParams: BuscaP
       </form>
 
       <div className="grade">
-        <div className="kpi"><div className="rotulo">Vendas do período (líquido)</div><div className="valor">{R(t.receitaCents)}</div></div>
+        <div className="kpi"><div className="rotulo">Faturamento do período</div><div className="valor">{R(t.receitaCents)}</div>{t.usoSalaoCents > 0 && <div className="detalhe">inclui {R(t.usoSalaoCents)} retirado para uso do salão</div>}</div>
         <div className="kpi amarelo"><div className="rotulo">Guardar — não gastar</div><div className="valor">{R(t.guardarCents)}</div><div className="detalhe">reposição, fornecedores e comissões</div></div>
         <div className={`kpi ${t.lucroCents >= 0 ? "verde" : "rosa"}`}><div className="rotulo">Seu lucro</div><div className="valor">{R(t.lucroCents)}</div><div className="detalhe">pode usar sem prejudicar o estoque</div></div>
       </div>
@@ -83,7 +83,7 @@ export default async function Reposicao({ searchParams }: { searchParams: BuscaP
       {d.linhas.map((l) => (
         <details key={l.chave} className="cartao" style={{ padding: 14 }}>
           <summary style={{ listStyle: "none" }}>
-            <div className="acoes" style={{ justifyContent: "space-between" }}><strong>{l.nome}</strong><span className="suave">vendas {R(l.receitaCents)}</span></div>
+            <div className="acoes" style={{ justifyContent: "space-between" }}><strong>{l.nome}</strong><span className="suave">faturamento {R(l.receitaCents)}</span></div>
             <div className="acoes" style={{ justifyContent: "space-between", marginTop: 6 }}>
               <span>Guardar <strong className="num">{R(l.guardarCents)}</strong></span>
               <span className={`selo ${l.lucroCents >= 0 ? "verde" : "rosa"}`}>Lucro {R(l.lucroCents)}</span>

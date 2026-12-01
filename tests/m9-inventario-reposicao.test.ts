@@ -47,23 +47,24 @@ describe("M9 · relatório de inventário e demonstrativo de reposição", () =>
   it("reposição por produto: guarda reposição a custo da última compra, repasse, comissões e consumo/perdas", async () => {
     const d = await demonstrativoReposicao(c.db, c.principal, SET, "produto");
     const linha = (nome: string) => d.linhas.find((l) => l.nome === nome)!;
-    expect(linha("Óleo")).toMatchObject({ receitaCents: 10000, reporVendidosCents: 0, repasseFornecedoresCents: 6000, comissoesCents: 1000, reporConsumoPerdasCents: 3000, guardarCents: 10000, lucroCents: 0 });
+    // 1 óleo retirado para o salão: o salão paga o repasse (R$ 30,00) → entra no faturamento
+    expect(linha("Óleo")).toMatchObject({ receitaCents: 13000, usoSalaoCents: 3000, reporVendidosCents: 0, repasseFornecedoresCents: 6000, comissoesCents: 1000, reporConsumoPerdasCents: 3000, guardarCents: 10000, lucroCents: 3000 });
     // 2 unidades líquidas × R$ 26,00 (última compra, não o custo médio de R$ 22,00) + perda de 1 × R$ 26,00
     expect(linha("Máscara")).toMatchObject({ receitaCents: 12000, reporVendidosCents: 5200, comissoesCents: 600, reporConsumoPerdasCents: 2600, guardarCents: 8400, lucroCents: 3600 });
     expect(linha("Refrigerante")).toMatchObject({ receitaCents: 3000, reporVendidosCents: 1400, guardarCents: 1400, lucroCents: 1600 });
-    expect(d.total).toMatchObject({ receitaCents: 25000, guardarCents: 19800, lucroCents: 5200 });
+    expect(d.total).toMatchObject({ receitaCents: 28000, usoSalaoCents: 3000, guardarCents: 19800, lucroCents: 8200 });
   });
 
   it("reposição agrupada por fornecedor e por categoria fecha no mesmo total", async () => {
     const f = await demonstrativoReposicao(c.db, c.principal, SET, "fornecedor");
     expect(f.linhas.map((l) => [l.nome, l.receitaCents, l.guardarCents, l.lucroCents])).toEqual([
+      ["Floresça", 13000, 10000, 3000],
       ["Distribuidora Ayo", 12000, 8400, 3600],
-      ["Floresça", 10000, 10000, 0],
       ["Sem fornecedor", 3000, 1400, 1600],
     ]);
     const cat = await demonstrativoReposicao(c.db, c.principal, SET, "categoria");
     expect(cat.linhas.map((l) => [l.nome, l.receitaCents, l.guardarCents, l.lucroCents])).toEqual([
-      ["Cosméticos", 22000, 18400, 3600],
+      ["Cosméticos", 25000, 18400, 6600],
       ["Bebidas", 3000, 1400, 1600],
     ]);
     expect(f.total).toEqual({ ...cat.total });

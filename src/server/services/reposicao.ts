@@ -20,7 +20,10 @@ export type Agrupamento = "fornecedor" | "categoria" | "produto";
 export interface LinhaReposicao {
   chave: string;
   nome: string;
+  /** Vendas a clientes + retirado para uso do salão (a preço de custo). */
   receitaCents: number;
+  /** Parte da receita que veio do retirado para uso do salão. */
+  usoSalaoCents: number;
   reporVendidosCents: number;
   repasseFornecedoresCents: number;
   comissoesCents: number;
@@ -30,7 +33,7 @@ export interface LinhaReposicao {
 }
 
 type Acumulado = Omit<LinhaReposicao, "chave" | "nome" | "guardarCents" | "lucroCents">;
-const zero = (): Acumulado => ({ receitaCents: 0, reporVendidosCents: 0, repasseFornecedoresCents: 0, comissoesCents: 0, reporConsumoPerdasCents: 0 });
+const zero = (): Acumulado => ({ receitaCents: 0, usoSalaoCents: 0, reporVendidosCents: 0, repasseFornecedoresCents: 0, comissoesCents: 0, reporConsumoPerdasCents: 0 });
 
 /** Custo da última compra (entrada ou saldo inicial com custo) de cada produto próprio. */
 async function ultimosCustos(db: DB, ids: number[]): Promise<Map<number, number>> {
@@ -75,7 +78,11 @@ export async function demonstrativoReposicao(db: DB, ator: Ator, periodo: Period
 
   // consumo interno, perdas e danos (inclusive ajustes de inventário assim classificados)
   const baixas = await db
-    .select({ produtoId: movimentacoes.produtoId, modalidade: movimentacoes.modalidade, quantidade: movimentacoes.quantidade, repasse: movimentacoes.repasseTotalCents, custoUnit: movimentacoes.custoUnitarioCents })
+    .select({
+      produtoId: movimentacoes.produtoId, modalidade: movimentacoes.modalidade, quantidade: movimentacoes.quantidade,
+      repasse: movimentacoes.repasseTotalCents, custoUnit: movimentacoes.custoUnitarioCents, custoTotal: movimentacoes.custoTotalCents,
+      tipo: movimentacoes.tipo, classificacao: movimentacoes.classificacao,
+    })
     .from(movimentacoes)
     .where(and(
       gte(movimentacoes.dataEfetiva, p.de),
@@ -124,6 +131,12 @@ export async function demonstrativoReposicao(db: DB, ator: Ator, periodo: Period
     const a = acc(b.produtoId);
     const qtd = -b.quantidade;
     a.reporConsumoPerdasCents += b.modalidade === "proprio" ? qtd * custoRepor(b.produtoId, b.custoUnit) : b.repasse;
+    // retirado para uso do salão: o salão paga o preço de custo (receita interna)
+    const usoSalao = b.tipo === "consumo_interno" || b.classificacao === "consumo_interno";
+    if (usoSalao) {
+      a.receitaCents += b.custoTotal + b.repasse;
+      a.usoSalaoCents += b.custoTotal + b.repasse;
+    }
   }
 
   // agrupamento
